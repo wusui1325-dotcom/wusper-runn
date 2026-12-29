@@ -1,7 +1,8 @@
 /**
  * Wusper Runn - Main Application Controller
  * Coordinates Lobby, Single Player (Timed / Endless), Online Quick Match,
- * Private Room Code PvP, Smart AI Practice Duel, Audio Mixer, and 60fps Canvas loop.
+ * Private Room Code PvP, Smart AI Practice Duel, Responsive ResizeObserver,
+ * Mobile PvP Strip Sync, Audio Mixer, and 60fps Canvas loop.
  */
 
 import { RunnAudioEngine } from './audio-engine.js';
@@ -12,7 +13,6 @@ const $ = (id) => document.getElementById(id);
 
 const audio = new RunnAudioEngine();
 
-// Preload all custom generated cartoon assets
 const assets = {
   tiles: TILE_META.map((m) => {
     const im = new Image();
@@ -24,7 +24,6 @@ const assets = {
   honeyJam: Object.assign(new Image(), { src: '/assets/fx-honey-jam.png' })
 };
 
-// Persistent player preferences
 const BEST_KEY = 'wusper_runn_best_score';
 const NAME_KEY = 'wusper_runn_nickname';
 
@@ -34,8 +33,7 @@ let nickname = localStorage.getItem(NAME_KEY) || ('軟糖旅人' + Math.floor(10
 $('best-score-label').textContent = bestScore.toLocaleString();
 $('input-nickname').value = nickname;
 
-// App state
-let currentMode = 'solo_timed'; // solo_timed | solo_endless | pvp | ai_pvp
+let currentMode = 'solo_timed';
 let gameTimerEnd = 0;
 let gameTimerInterval = null;
 let aiInterval = null;
@@ -51,7 +49,7 @@ function showToast(msg) {
   el.textContent = msg;
   el.classList.remove('hidden');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => el.classList.add('hidden'), 2600);
+  toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
 }
 
 function formatTime(sec) {
@@ -65,6 +63,10 @@ function showScreen(name) {
   $('screen-lobby').classList.toggle('hidden', name !== 'lobby');
   $('screen-waiting').classList.toggle('hidden', name !== 'waiting');
   $('screen-game').classList.toggle('hidden', name !== 'game');
+  $('app-shell').classList.toggle('in-game', name === 'game');
+  if (name !== 'game') {
+    $('app-shell').classList.remove('pvp-mode');
+  }
 }
 
 function getPlayerName() {
@@ -76,13 +78,23 @@ function getPlayerName() {
   return nickname;
 }
 
+function pulseOpponentHit() {
+  for (const id of ['opp-card', 'mobile-opp-strip']) {
+    const el = $(id);
+    if (!el) continue;
+    el.classList.remove('hit-pulse');
+    void el.offsetWidth;
+    el.classList.add('hit-pulse');
+  }
+}
+
 // ---- Match-3 Engine Instance ----
 const engine = new Match3Engine($('game-canvas'), assets, audio, {
   onScore: ({ score, combo, maxCombo, fever, feverActive }) => {
     $('hud-score').textContent = score.toLocaleString();
     $('hud-combo').textContent = `x${combo}`;
     $('hud-max-combo').textContent = `x${maxCombo}`;
-    $('hud-fever-text').textContent = feverActive ? 'FEVER!' : `${Math.round(fever)}%`;
+    $('hud-fever-text').textContent = feverActive ? '2X!' : `${Math.round(fever)}%`;
     $('hud-fever-fill').style.width = `${Math.min(100, fever)}%`;
     $('board-frame').classList.toggle('fever-glow', !!feverActive);
 
@@ -93,11 +105,12 @@ const engine = new Match3Engine($('game-canvas'), assets, audio, {
     }
   },
   onFeverChange: (fever, active) => {
-    $('hud-fever-text').textContent = active ? 'FEVER!' : `${Math.round(fever)}%`;
+    $('hud-fever-text').textContent = active ? '2X!' : `${Math.round(fever)}%`;
     $('hud-fever-fill').style.width = `${Math.min(100, fever)}%`;
     $('board-frame').classList.toggle('fever-glow', !!active);
   },
   onAttackSend: ({ power, label }) => {
+    pulseOpponentHit();
     if (currentMode === 'pvp') {
       net.sendAttack(power, label);
       showToast(`發射蜂蜜干擾 x${power} (${label})`);
@@ -124,6 +137,16 @@ const engine = new Match3Engine($('game-canvas'), assets, audio, {
     }
   }
 });
+
+// Automatic sharp ResizeObserver on board frame for mobile orientation / viewport shifts
+if (typeof ResizeObserver !== 'undefined') {
+  const ro = new ResizeObserver(() => {
+    if (!$('screen-game').classList.contains('hidden')) {
+      engine.resize();
+    }
+  });
+  ro.observe($('board-frame'));
+}
 
 // ---- Networking Client ----
 const net = new RunnNetClient({
@@ -158,7 +181,7 @@ const net = new RunnNetClient({
     const opp = players.find((p) => p.slot !== mySlot);
     if (opp) {
       oppName = opp.name;
-      $('opp-name').textContent = oppName;
+      setOpponentName(oppName);
     }
   },
   onMatchCountdown: ({ seed, durationMs, players }) => {
@@ -173,9 +196,7 @@ const net = new RunnNetClient({
   onMatchStart: ({ durationMs }) => {
     $('countdown-overlay').classList.add('hidden');
     engine.locked = false;
-    startClock(durationMs / 1000, () => {
-      // Server authoritatively ends match
-    });
+    startClock(durationMs / 1000, () => {});
   },
   onOpponentSync: ({ score, hp, board }) => {
     oppScore = score;
@@ -238,25 +259,33 @@ function stopTimers() {
   aiInterval = null;
 }
 
+function setOpponentName(name) {
+  $('opp-name').textContent = name;
+  $('mob-opp-name').textContent = name;
+}
+
 function prepareGameUI(mode) {
   currentMode = mode;
   stopTimers();
   $('modal-result').classList.add('hidden');
   $('rematch-note').classList.add('hidden');
+  $('audio-popover').classList.add('hidden');
 
   const isPvp = mode === 'pvp' || mode === 'ai_pvp';
   $('opponent-panel').classList.toggle('hidden', !isPvp);
+  $('mobile-opp-strip').classList.toggle('hidden', !isPvp);
   $('hud-my-hp-wrap').classList.toggle('hidden', !isPvp);
   $('btn-restart-solo').classList.toggle('hidden', isPvp);
+  $('btn-mob-restart').classList.toggle('hidden', isPvp);
 
   const badgeMap = {
-    solo_timed: '單人限時 120 秒',
-    solo_endless: '單人無盡舒壓',
-    pvp: '線上雙人對戰',
-    ai_pvp: '軟糖 AI 練習對戰'
+    solo_timed: '單人限時',
+    solo_endless: '無盡舒壓',
+    pvp: '線上對戰',
+    ai_pvp: 'AI 練習戰'
   };
   $('hud-mode-badge').textContent = badgeMap[mode] || '遊戲中';
-  $('hud-timer-label').textContent = mode === 'solo_endless' ? '已遊玩' : '剩餘時間';
+  $('hud-timer-label').textContent = mode === 'solo_endless' ? '已遊玩' : '剩餘';
 
   $('hud-score').textContent = '0';
   $('hud-combo').textContent = 'x0';
@@ -267,23 +296,30 @@ function prepareGameUI(mode) {
   $('hud-my-hp-fill').style.width = '100%';
   $('board-frame').classList.remove('fever-glow');
 
+  showScreen('game');
+  $('app-shell').classList.toggle('pvp-mode', isPvp);
+
   if (isPvp) {
     oppScore = 0;
     oppHp = 100;
-    $('opp-name').textContent = mode === 'ai_pvp' ? '焦糖布丁 AI' : oppName;
+    setOpponentName(mode === 'ai_pvp' ? '焦糖布丁 AI' : oppName);
     updateOpponentHud(0, 100, Array.from({ length: 64 }, () => Math.floor(Math.random() * 6)));
   }
 
-  showScreen('game');
   requestAnimationFrame(() => engine.resize());
 }
 
 function updateOpponentHud(score, hp, board) {
-  $('opp-score').textContent = Number(score || 0).toLocaleString();
-  $('opp-hp-text').textContent = String(Math.max(0, Math.round(hp)));
-  $('opp-hp-fill').style.width = `${Math.max(0, Math.min(100, hp))}%`;
+  const sTxt = Number(score || 0).toLocaleString();
+  const clampedHp = Math.max(0, Math.min(100, Math.round(hp)));
+  $('opp-score').textContent = sTxt;
+  $('mob-opp-score').textContent = sTxt;
+  $('opp-hp-text').textContent = String(clampedHp);
+  $('opp-hp-fill').style.width = `${clampedHp}%`;
+  $('mob-opp-hp-fill').style.width = `${clampedHp}%`;
   if (board && board.length) {
     renderMiniBoard($('opp-canvas'), board);
+    renderMiniBoard($('mob-opp-canvas'), board);
   }
 }
 
@@ -378,12 +414,10 @@ function startAiDuel() {
       finishLocalMatch(won, won ? '時間到，你的分數領先軟糖 AI！' : '時間到，軟糖 AI 險勝一籌！');
     });
 
-    // AI simulates lively Match-3 play & occasional Honey Jam attacks
     aiInterval = setInterval(() => {
       if (!engine.running || !aiState) return;
       const gain = 140 + Math.floor(Math.random() * 240);
       aiState.score += gain;
-      // Mutate a few mini-board cells
       for (let i = 0; i < 6; i++) {
         aiState.board[Math.floor(Math.random() * 64)] = Math.floor(Math.random() * 6);
       }
@@ -475,9 +509,9 @@ $('btn-cancel-wait').addEventListener('click', () => {
   showScreen('lobby');
 });
 
-$('btn-restart-solo').addEventListener('click', () => {
-  startSolo(currentMode);
-});
+const restartSolo = () => startSolo(currentMode);
+$('btn-restart-solo').addEventListener('click', restartSolo);
+$('btn-mob-restart').addEventListener('click', restartSolo);
 
 const goLobby = () => {
   stopTimers();
@@ -489,6 +523,7 @@ const goLobby = () => {
 };
 
 $('btn-leave-game').addEventListener('click', goLobby);
+$('btn-mob-leave').addEventListener('click', goLobby);
 $('btn-home').addEventListener('click', goLobby);
 $('btn-result-lobby').addEventListener('click', goLobby);
 
@@ -529,7 +564,6 @@ $('btn-toggle-mute').addEventListener('click', () => {
   $('btn-toggle-mute').textContent = audio.muted ? '取消靜音' : '全部靜音';
 });
 
-// Resize listener
 window.addEventListener('resize', () => {
   if (!$('screen-game').classList.contains('hidden')) {
     engine.resize();

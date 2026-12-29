@@ -1,7 +1,7 @@
 /**
  * Wusper Runn - Q-Elastic Cartoon Match-3 Core Engine
- * 8x8 straight-line Match-3 with spring squash-and-stretch physics, hitstop,
- * directional camera shake, shockwaves, droplets, special pieces (Line, Bomb, Rainbow),
+ * 8x8 straight-line Match-3 with spring squash-and-stretch physics, live drag tether,
+ * hitstop, directional camera shake, shockwaves, droplets, special pieces (Line, Bomb, Rainbow),
  * Honey Jam PvP attacks, Fever Mode, and click/drag/touch controls.
  */
 
@@ -17,7 +17,6 @@ export const TILE_META = [
   { id: 5, key: 'peach',      name: '蜜桃泡芙', color: '#F48466', light: '#FFC3B0' }
 ];
 
-// Deterministic PRNG (Mulberry32) so PvP players can share an initial seed
 function createRng(seed) {
   let a = (seed >>> 0) || (Date.now() >>> 0);
   return function () {
@@ -37,16 +36,15 @@ export class Match3Engine {
     this.ctx = canvas.getContext('2d');
     this.assets = assets;
     this.audio = audio;
-    this.hooks = hooks; // { onScore, onCombo, onAttackSend, onBoardSync, onFeverChange }
+    this.hooks = hooks;
 
-    this.grid = []; // 8x8 of Tile | null
+    this.grid = [];
     this.rng = Math.random;
 
     this.running = false;
     this.locked = false;
-    this.mode = 'solo_timed'; // solo_timed | solo_endless | pvp | ai_pvp
+    this.mode = 'solo_timed';
 
-    // Gameplay metrics
     this.score = 0;
     this.combo = 0;
     this.maxCombo = 0;
@@ -56,15 +54,16 @@ export class Match3Engine {
     this.feverActive = false;
     this.feverEndAt = 0;
 
-    // Board geometry (recomputed on resize)
-    this.boardPad = 14;
+    this.viewSize = 560;
+    this.boardPad = 12;
     this.cellSize = 64;
     this.boardOriginX = 0;
     this.boardOriginY = 0;
 
-    // Input state
-    this.selected = null; // { r, c }
-    this.dragStart = null; // { r, c, px, py }
+    // Input & tactile drag tether state
+    this.selected = null;
+    this.dragStart = null;
+    this.dragOffset = { x: 0, y: 0 };
     this.hoverCell = null;
     this.lastActionAt = performance.now();
     this.hintPair = null;
@@ -81,7 +80,6 @@ export class Match3Engine {
     this.beams = [];
     this.floaters = [];
 
-    // Active animation phases
     this.swapAnim = null;
     this.clearAnim = null;
     this.pendingResolve = false;
@@ -93,14 +91,17 @@ export class Match3Engine {
 
   resize() {
     const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const size = Math.max(280, Math.floor(Math.min(rect.width, rect.height || rect.width)));
+    const size = Math.max(220, Math.floor(Math.min(rect.width, rect.height)));
+    if (size === this.viewSize && this.canvas.width === Math.floor(size * dpr)) return;
+
     this.canvas.width = Math.floor(size * dpr);
     this.canvas.height = Math.floor(size * dpr);
     this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
     this.viewSize = size;
-    this.boardPad = Math.max(10, Math.round(size * 0.028));
+    this.boardPad = Math.max(6, Math.round(size * 0.024));
     this.cellSize = (size - this.boardPad * 2) / GRID_SIZE;
     this.boardOriginX = this.boardPad;
     this.boardOriginY = this.boardPad;
@@ -119,6 +120,7 @@ export class Match3Engine {
     this.feverEndAt = 0;
     this.selected = null;
     this.dragStart = null;
+    this.dragOffset = { x: 0, y: 0 };
     this.hintPair = null;
     this.swapAnim = null;
     this.clearAnim = null;
@@ -138,13 +140,14 @@ export class Match3Engine {
     this.running = false;
     this.selected = null;
     this.dragStart = null;
+    this.dragOffset = { x: 0, y: 0 };
   }
 
   _makeTile(r, c, type, special = 'none', spawnRowOffset = 0) {
     return {
       uid: nextTileUid++,
       type,
-      special, // 'none' | 'lineH' | 'lineV' | 'bomb' | 'rainbow'
+      special,
       jammed: false,
       r,
       c,
@@ -187,7 +190,7 @@ export class Match3Engine {
     this.fallActive = true;
   }
 
-  // ---- Input Handling (Click + Drag + Touch Swipe) ----
+  // ---- Input Handling (Click + Squishy Drag Tether + Touch Swipe) ----
 
   _bindInput() {
     const getCell = (clientX, clientY) => {
@@ -211,9 +214,10 @@ export class Match3Engine {
       this.lastActionAt = performance.now();
       this.hintPair = null;
 
-      // Squish feedback on touch!
-      tile.scaleX = 1.22;
-      tile.scaleY = 0.80;
+      // Tactile squish + subtle ripple on touch
+      tile.scaleX = 1.24;
+      tile.scaleY = 0.78;
+      this._spawnRing(hit.r, hit.c, TILE_META[tile.type]?.light || '#FFE28A', 0.55);
       this.audio.playPick(hit.c);
 
       if (this.selected) {
@@ -223,16 +227,19 @@ export class Match3Engine {
           this._attemptSwap(this.selected.r, this.selected.c, hit.r, hit.c);
           this.selected = null;
           this.dragStart = null;
+          this.dragOffset = { x: 0, y: 0 };
           return;
         } else if (dr === 0 && dc === 0) {
           this.selected = null;
           this.dragStart = null;
+          this.dragOffset = { x: 0, y: 0 };
           return;
         }
       }
 
       this.selected = { r: hit.r, c: hit.c };
       this.dragStart = hit;
+      this.dragOffset = { x: 0, y: 0 };
     };
 
     const onMove = (clientX, clientY) => {
@@ -245,8 +252,15 @@ export class Match3Engine {
       const py = clientY - rect.top;
       const dx = px - this.dragStart.px;
       const dy = py - this.dragStart.py;
-      const threshold = this.cellSize * 0.28;
+      const maxPull = this.cellSize * 0.22;
 
+      // Elastic tether pull preview before swap threshold triggers!
+      this.dragOffset = {
+        x: Math.max(-maxPull, Math.min(maxPull, dx * 0.5)),
+        y: Math.max(-maxPull, Math.min(maxPull, dy * 0.5))
+      };
+
+      const threshold = this.cellSize * 0.24;
       if (Math.hypot(dx, dy) >= threshold) {
         let nr = this.dragStart.r;
         let nc = this.dragStart.c;
@@ -258,6 +272,7 @@ export class Match3Engine {
         const sr = this.dragStart.r;
         const sc = this.dragStart.c;
         this.dragStart = null;
+        this.dragOffset = { x: 0, y: 0 };
         this.selected = null;
         if (nr >= 0 && nr < GRID_SIZE && nc >= 0 && nc < GRID_SIZE) {
           this._attemptSwap(sr, sc, nr, nc);
@@ -267,6 +282,7 @@ export class Match3Engine {
 
     const onUp = () => {
       this.dragStart = null;
+      this.dragOffset = { x: 0, y: 0 };
     };
 
     this.canvas.addEventListener('pointerdown', (e) => {
@@ -291,7 +307,6 @@ export class Match3Engine {
     const b = this.grid[r2][c2];
     if (!a || !b) return;
     if (a.jammed || b.jammed) {
-      // Honey-jammed tile cannot be swapped directly; wobble it!
       if (a.jammed) { a.vRot = 0.26; a.scaleX = 1.15; a.scaleY = 0.88; }
       if (b.jammed) { b.vRot = -0.26; b.scaleX = 1.15; b.scaleY = 0.88; }
       this.audio.playInvalid();
@@ -303,7 +318,7 @@ export class Match3Engine {
       r1, c1, r2, c2,
       a, b,
       t: 0,
-      dur: 0.14,
+      dur: 0.135,
       reverting: false
     };
   }
@@ -316,7 +331,6 @@ export class Match3Engine {
     if (a) { a.r = r2; a.c = c2; a.x = c2; a.y = r2; }
     if (b) { b.r = r1; b.c = c1; b.x = c1; b.y = r1; }
 
-    // Check special + special or rainbow swap!
     const isRainbowSwap = a.special === 'rainbow' || b.special === 'rainbow';
     const isDualSpecial = a.special !== 'none' && b.special !== 'none';
 
@@ -329,7 +343,6 @@ export class Match3Engine {
 
     const groups = this._findMatchGroups();
     if (groups.length === 0) {
-      // Revert!
       this.grid[r1][c1] = a;
       this.grid[r2][c2] = b;
       if (a) { a.r = r1; a.c = c1; }
@@ -358,7 +371,6 @@ export class Match3Engine {
     addCell(br, bc);
 
     if (a.special === 'rainbow' && b.special === 'rainbow') {
-      // Clear entire board!
       for (let r = 0; r < GRID_SIZE; r++) {
         for (let c = 0; c < GRID_SIZE; c++) addCell(r, c);
       }
@@ -408,7 +420,6 @@ export class Match3Engine {
       this.audio.playLineBlast(ac);
       this._addJuice(ar, ac, 15, 65, '#FFE08A', 'CROSS BLAST!');
     } else {
-      // Line + Line => full cross
       for (let k = 0; k < GRID_SIZE; k++) {
         addCell(ar, k);
         addCell(k, ac);
@@ -422,10 +433,6 @@ export class Match3Engine {
     this._beginClearAnimation(toClear, [], ar, ac, true);
   }
 
-  /**
-   * Strict straight-line Match-3+ detection (horizontal & vertical runs >= 3)
-   * Merges intersecting runs of the same type to recognize L/T shapes (Bomb) & 4/5 lines
-   */
   _findMatchGroups() {
     const hRuns = [];
     const vRuns = [];
@@ -476,7 +483,6 @@ export class Match3Engine {
       }
     }
 
-    // Merge overlapping runs of the same type
     const allRuns = [...hRuns, ...vRuns];
     const used = new Array(allRuns.length).fill(false);
     const groups = [];
@@ -511,14 +517,7 @@ export class Match3Engine {
       const maxLen = Math.max(...cluster.map((x) => x.cells.length));
       const primaryDir = cluster[0].dir;
 
-      groups.push({
-        type: allRuns[i].type,
-        cells,
-        hasH,
-        hasV,
-        maxLen,
-        primaryDir
-      });
+      groups.push({ type: allRuns[i].type, cells, hasH, hasV, maxLen, primaryDir });
     }
 
     return groups;
@@ -542,7 +541,6 @@ export class Match3Engine {
         avgC += p.c;
       }
 
-      // Choose anchor cell for spawned special (prefer swapped cell if inside group)
       let anchor = g.cells[Math.floor(g.cells.length / 2)];
       for (const sp of [swapPosA, swapPosB]) {
         if (sp && g.cells.some((p) => p.r === sp.r && p.c === sp.c)) {
@@ -564,7 +562,6 @@ export class Match3Engine {
     avgR /= Math.max(1, totalMatched);
     avgC /= Math.max(1, totalMatched);
 
-    // Chain-trigger any existing special tiles caught in toClear
     const expanded = new Set(toClear);
     const processedSpecials = new Set();
     let queue = Array.from(toClear);
@@ -610,7 +607,7 @@ export class Match3Engine {
       }
     }
 
-    // Clear adjacent Honey Jam locks!
+    // Clear adjacent Honey Jam locks
     const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
     for (const k of expanded) {
       const [r, c] = k.split(',').map(Number);
@@ -626,7 +623,6 @@ export class Match3Engine {
       }
     }
 
-    // Audio & Juice!
     this.audio.playMatch(this.combo, totalMatched, avgC);
 
     const shake = Math.min(14, (totalMatched - 2) * 1.9 + (this.combo - 1) * 2.6);
@@ -650,20 +646,17 @@ export class Match3Engine {
     const earned = Math.round(basePts * (1 + (this.combo - 1) * 0.45) * feverMult);
     this.score += earned;
 
-    // Charge Fever
     if (!this.feverActive) {
       this.fever = Math.min(100, this.fever + count * 3.8 + (this.combo - 1) * 9);
       if (this.fever >= 100) {
         this.feverActive = true;
         this.feverEndAt = performance.now() + 8500;
-        this._spawnFloater(GRID_SIZE / 2 - 0.5, GRID_SIZE / 2 - 0.5, 'FEVER 2X!', '#E07A16', 1.35);
+        this._spawnFloater(GRID_SIZE / 2 - 0.5, GRID_SIZE / 2 - 0.5, 'FEVER 2X!', '#E07A16', 1.32);
       }
     }
 
-    // Floating score popup
     this._spawnFloater(centerR, centerC, `+${earned}`, '#5C3422', count >= 5 ? 1.15 : 0.95);
 
-    // PvP Attack generation!
     if ((this.mode === 'pvp' || this.mode === 'ai_pvp') && (this.combo >= 2 || count >= 4 || isSpecialCombo)) {
       const power = Math.min(5, Math.max(1, Math.floor((count - 2) / 2) + (this.combo - 1)));
       const label = this.combo >= 3 ? `COMBO x${this.combo}` : (isSpecialCombo ? 'SUPER BLAST' : `${count}連消`);
@@ -673,7 +666,6 @@ export class Match3Engine {
 
     this.hooks.onScore?.({ score: this.score, combo: this.combo, maxCombo: this.maxCombo, fever: this.fever, feverActive: this.feverActive });
 
-    // Spawn burst particles & shockwave rings for every cleared tile
     const cells = [];
     for (const k of cellKeys) {
       const [r, c] = k.split(',').map(Number);
@@ -685,12 +677,7 @@ export class Match3Engine {
       this._spawnRing(r, c, meta.light, count >= 4 ? 1.25 : 0.92);
     }
 
-    this.clearAnim = {
-      cells,
-      specialsToSpawn,
-      t: 0,
-      dur: 0.19
-    };
+    this.clearAnim = { cells, specialsToSpawn, t: 0, dur: 0.19 };
   }
 
   _finishClearAndDrop() {
@@ -715,7 +702,6 @@ export class Match3Engine {
       }
     }
 
-    // Gravity collapse column by column
     let anyMoved = false;
     for (let c = 0; c < GRID_SIZE; c++) {
       let writeR = GRID_SIZE - 1;
@@ -732,7 +718,6 @@ export class Match3Engine {
           writeR--;
         }
       }
-      // Spawn new jelly tiles above top of column
       let spawnIdx = 1;
       for (let r = writeR; r >= 0; r--) {
         const type = Math.floor(this.rng() * TILE_TYPES);
@@ -749,8 +734,6 @@ export class Match3Engine {
     this.pendingResolve = true;
     this._emitSync();
   }
-
-  // ---- Incoming PvP Honey Jam Attack ----
 
   receiveAttack(power = 1, label = 'ATTACK') {
     if (!this.running) return;
@@ -780,21 +763,17 @@ export class Match3Engine {
       this._spawnParticles(t.r, t.c, '#F5A623', 7);
     }
 
-    // Also deal HP pressure in PvP
     const dmg = Math.min(18, power * 3 + 2);
     this.hp = Math.max(0, this.hp - dmg);
-    this._spawnFloater(GRID_SIZE / 2 - 0.5, 1.2, `蜂蜜干擾 x${jamCount}!`, '#B85412', 1.1);
+    this._spawnFloater(GRID_SIZE / 2 - 0.5, 1.2, `蜂蜜干擾 x${jamCount}!`, '#B85412', 1.08);
     this._emitSync();
   }
-
-  // ---- Valid Move / Deadlock Check & Bouncy Shuffle ----
 
   _findAnyValidMove() {
     for (let r = 0; r < GRID_SIZE; r++) {
       for (let c = 0; c < GRID_SIZE; c++) {
         const a = this.grid[r][c];
         if (!a || a.jammed) continue;
-        // Try right and down
         const neighbors = [[r, c + 1], [r + 1, c]];
         for (const [nr, nc] of neighbors) {
           if (nr >= GRID_SIZE || nc >= GRID_SIZE) continue;
@@ -803,7 +782,6 @@ export class Match3Engine {
           if (a.special === 'rainbow' || b.special === 'rainbow' || (a.special !== 'none' && b.special !== 'none')) {
             return [{ r, c }, { r: nr, c: nc }];
           }
-          // Virtual swap
           this.grid[r][c] = b;
           this.grid[nr][nc] = a;
           const ok = this._hasQuickMatchAt(r, c) || this._hasQuickMatchAt(nr, nc);
@@ -855,8 +833,6 @@ export class Match3Engine {
     }
   }
 
-  // ---- Juice & FX Helpers ----
-
   _addJuice(r, c, shake, hitstopMs, flashColor, shoutText) {
     this.shakeMag = Math.max(this.shakeMag, shake);
     if (hitstopMs > 0) {
@@ -867,23 +843,24 @@ export class Match3Engine {
       this.flashAlpha = Math.min(0.32, shake * 0.022);
     }
     if (shoutText) {
-      this._spawnFloater(Math.max(1.2, r - 0.5), c, shoutText, '#D94826', 1.28);
+      this._spawnFloater(Math.max(1.2, r - 0.5), c, shoutText, '#D94826', 1.22);
     }
   }
 
   _spawnParticles(r, c, color, count = 7) {
     const cx = this.boardOriginX + (c + 0.5) * this.cellSize;
     const cy = this.boardOriginY + (r + 0.5) * this.cellSize;
+    const scaleFactor = this.viewSize / 560;
     for (let i = 0; i < count; i++) {
       const ang = (Math.PI * 2 * i) / count + (Math.random() - 0.5) * 0.6;
-      const spd = 110 + Math.random() * 220;
+      const spd = (110 + Math.random() * 210) * scaleFactor;
       const isSparkle = i % 3 === 0;
       this.particles.push({
         x: cx,
         y: cy,
         vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - 65,
-        size: isSparkle ? (5 + Math.random() * 5) : (4 + Math.random() * 6),
+        vy: Math.sin(ang) * spd - 60 * scaleFactor,
+        size: (isSparkle ? (5 + Math.random() * 4.5) : (4 + Math.random() * 5.5)) * scaleFactor,
         color: isSparkle ? '#FFF6C8' : color,
         sparkle: isSparkle,
         life: 0,
@@ -902,29 +879,24 @@ export class Match3Engine {
       maxRadius: this.cellSize * 1.05 * scale,
       color,
       life: 0,
-      maxLife: 0.32
+      maxLife: 0.30
     });
   }
 
   _spawnBeam(dir, index, color) {
-    this.beams.push({
-      dir,
-      index,
-      color,
-      life: 0,
-      maxLife: 0.28
-    });
+    this.beams.push({ dir, index, color, life: 0, maxLife: 0.28 });
   }
 
   _spawnFloater(r, c, text, color, scale = 1.0) {
     const cx = this.boardOriginX + (c + 0.5) * this.cellSize;
     const cy = this.boardOriginY + (r + 0.5) * this.cellSize;
+    const marginX = Math.max(54, this.viewSize * 0.16);
     this.floaters.push({
-      x: Math.max(70, Math.min(this.viewSize - 70, cx)),
-      y: Math.max(46, Math.min(this.viewSize - 30, cy)),
+      x: Math.max(marginX, Math.min(this.viewSize - marginX, cx)),
+      y: Math.max(36, Math.min(this.viewSize - 26, cy)),
       text,
       color,
-      scale,
+      scale: scale * Math.max(0.75, Math.min(1.05, this.viewSize / 520)),
       life: 0,
       maxLife: 0.85
     });
@@ -958,7 +930,6 @@ export class Match3Engine {
   update(dt, now) {
     const clampedDt = Math.min(0.05, dt);
 
-    // Fever countdown
     if (this.feverActive) {
       const left = this.feverEndAt - now;
       if (left <= 0) {
@@ -971,14 +942,12 @@ export class Match3Engine {
       }
     }
 
-    // Hitstop micro-freeze (still decays shake slightly for punch feel)
     if (now < this.hitstopUntil) {
       this.shakeX = (Math.random() - 0.5) * this.shakeMag * 1.4;
       this.shakeY = (Math.random() - 0.5) * this.shakeMag * 1.4;
       return;
     }
 
-    // Camera shake decay
     if (this.shakeMag > 0.15) {
       this.shakeX = (Math.random() - 0.5) * 2 * this.shakeMag;
       this.shakeY = (Math.random() - 0.5) * 2 * this.shakeMag;
@@ -995,7 +964,6 @@ export class Match3Engine {
       this.flashAlpha = 0;
     }
 
-    // 1. Swap animation
     if (this.swapAnim) {
       const s = this.swapAnim;
       s.t += clampedDt;
@@ -1028,13 +996,11 @@ export class Match3Engine {
       }
     }
 
-    // 2. Clear pop animation
     if (this.clearAnim) {
       this.clearAnim.t += clampedDt;
       const p = Math.min(1, this.clearAnim.t / this.clearAnim.dur);
       for (const item of this.clearAnim.cells) {
         const t = item.tile;
-        // Swell up then snap-pop away
         if (p < 0.35) {
           const k = p / 0.35;
           t.scaleX = 1 + 0.28 * k;
@@ -1052,7 +1018,6 @@ export class Match3Engine {
       }
     }
 
-    // 3. Falling gravity & elastic spring squash-and-stretch on every tile
     let stillFalling = false;
     let landedThisFrame = 0;
     let landedColSum = 0;
@@ -1065,7 +1030,6 @@ export class Match3Engine {
         if (t.falling) {
           t.vy += 38 * clampedDt;
           t.y += t.vy * clampedDt;
-          // Vertical stretch while falling fast
           const stretch = Math.min(0.16, t.vy * 0.011);
           t.scaleX = 1 - stretch * 0.7;
           t.scaleY = 1 + stretch;
@@ -1075,7 +1039,6 @@ export class Match3Engine {
             t.y = t.r;
             t.vy = 0;
             t.falling = false;
-            // Elastic jelly pancake squish on landing!
             const sq = Math.min(0.32, 0.14 + impactV * 0.012);
             t.scaleX = 1 + sq;
             t.scaleY = 1 - sq * 0.85;
@@ -1087,7 +1050,6 @@ export class Match3Engine {
             stillFalling = true;
           }
         } else if (!this.clearAnim || !this.clearAnim.cells.some((x) => x.tile === t)) {
-          // Damped harmonic spring back to (1, 1)
           const k = 260;
           const damp = 14;
           const ax = (1 - t.scaleX) * k - t.vScaleX * damp;
@@ -1097,7 +1059,6 @@ export class Match3Engine {
           t.scaleX += t.vScaleX * clampedDt;
           t.scaleY += t.vScaleY * clampedDt;
 
-          // Rotation spring
           const ar = (0 - t.rot) * 220 - t.vRot * 12;
           t.vRot += ar * clampedDt;
           t.rot += t.vRot * clampedDt;
@@ -1126,14 +1087,12 @@ export class Match3Engine {
       }
     }
 
-    // 4. Idle hint after 4.5s
     if (this.running && !this.locked && !this.swapAnim && !this.clearAnim && !this.fallActive) {
       if (!this.hintPair && now - this.lastActionAt > 4500) {
         this.hintPair = this._findAnyValidMove();
       }
     }
 
-    // 5. Update particles, rings, beams, floaters
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life += clampedDt;
@@ -1155,7 +1114,7 @@ export class Match3Engine {
     for (let i = this.floaters.length - 1; i >= 0; i--) {
       const fl = this.floaters[i];
       fl.life += clampedDt;
-      fl.y -= 42 * clampedDt;
+      fl.y -= 38 * clampedDt;
       if (fl.life >= fl.maxLife) this.floaters.splice(i, 1);
     }
   }
@@ -1168,72 +1127,76 @@ export class Match3Engine {
     ctx.save();
     ctx.translate(this.shakeX, this.shakeY);
 
-    // Warm cream-checkerboard tray cells
     const cs = this.cellSize;
+    const radius = Math.max(7, Math.round(cs * 0.19));
+
+    // Warm cream-checkerboard tray cells
     for (let r = 0; r < GRID_SIZE; r++) {
       for (let c = 0; c < GRID_SIZE; c++) {
         const x = this.boardOriginX + c * cs;
         const y = this.boardOriginY + r * cs;
         const even = (r + c) % 2 === 0;
         ctx.fillStyle = this.feverActive
-          ? (even ? 'rgba(255, 246, 212, 0.92)' : 'rgba(252, 232, 178, 0.88)')
-          : (even ? 'rgba(255, 250, 238, 0.92)' : 'rgba(246, 232, 206, 0.88)');
-        this._roundRect(ctx, x + 2.5, y + 2.5, cs - 5, cs - 5, 12);
+          ? (even ? 'rgba(255, 246, 212, 0.94)' : 'rgba(252, 232, 178, 0.90)')
+          : (even ? 'rgba(255, 250, 238, 0.94)' : 'rgba(246, 232, 206, 0.90)');
+        this._roundRect(ctx, x + 2, y + 2, cs - 4, cs - 4, radius);
         ctx.fill();
       }
     }
 
-    // Hover highlight
     if (this.hoverCell && this.running && !this.locked) {
       const x = this.boardOriginX + this.hoverCell.c * cs;
       const y = this.boardOriginY + this.hoverCell.r * cs;
       ctx.fillStyle = 'rgba(255, 209, 102, 0.25)';
-      this._roundRect(ctx, x + 2, y + 2, cs - 4, cs - 4, 12);
+      this._roundRect(ctx, x + 2, y + 2, cs - 4, cs - 4, radius);
       ctx.fill();
     }
 
-    // Selected tile warm ring
     if (this.selected) {
       const x = this.boardOriginX + this.selected.c * cs;
       const y = this.boardOriginY + this.selected.r * cs;
-      const pulse = 1 + Math.sin(now * 0.012) * 0.04;
       ctx.save();
       ctx.strokeStyle = '#E06D2B';
-      ctx.lineWidth = 4;
-      ctx.fillStyle = 'rgba(255, 224, 138, 0.42)';
-      this._roundRect(ctx, x + 3, y + 3, cs - 6, cs - 6, 13);
+      ctx.lineWidth = Math.max(2.5, cs * 0.06);
+      ctx.fillStyle = 'rgba(255, 224, 138, 0.44)';
+      this._roundRect(ctx, x + 2.5, y + 2.5, cs - 5, cs - 5, radius);
       ctx.fill();
       ctx.stroke();
       ctx.restore();
     }
 
-    // Hint glow
     if (this.hintPair) {
-      const a = 0.28 + 0.22 * Math.sin(now * 0.008);
+      const a = 0.26 + 0.22 * Math.sin(now * 0.0085);
       ctx.fillStyle = `rgba(245, 166, 35, ${a})`;
       for (const hp of this.hintPair) {
         const x = this.boardOriginX + hp.c * cs;
         const y = this.boardOriginY + hp.r * cs;
-        this._roundRect(ctx, x + 3, y + 3, cs - 6, cs - 6, 13);
+        this._roundRect(ctx, x + 2.5, y + 2.5, cs - 5, cs - 5, radius);
         ctx.fill();
       }
     }
 
-    // Clip tiles inside board tray
     ctx.save();
     this._roundRect(ctx, this.boardOriginX - 4, this.boardOriginY - 4, cs * GRID_SIZE + 8, cs * GRID_SIZE + 8, 16);
     ctx.clip();
 
-    // Draw all tiles
+    // Draw non-dragged tiles first, then dragged tile on top
+    let topTile = null;
     for (let r = 0; r < GRID_SIZE; r++) {
       for (let c = 0; c < GRID_SIZE; c++) {
         const t = this.grid[r][c];
         if (!t) continue;
-        this._drawTile(ctx, t, now);
+        if (this.dragStart && this.dragStart.r === r && this.dragStart.c === c) {
+          topTile = t;
+          continue;
+        }
+        this._drawTile(ctx, t, now, false);
       }
     }
+    if (topTile) {
+      this._drawTile(ctx, topTile, now, true);
+    }
 
-    // Draw line-blast golden ribbons
     for (const bm of this.beams) {
       const p = bm.life / bm.maxLife;
       const alpha = 1 - p;
@@ -1255,9 +1218,8 @@ export class Match3Engine {
       ctx.restore();
     }
 
-    ctx.restore(); // end board clip
+    ctx.restore();
 
-    // Expanding shockwave rings
     for (const rg of this.rings) {
       const p = rg.life / rg.maxLife;
       const ease = 1 - Math.pow(1 - p, 2.5);
@@ -1265,14 +1227,13 @@ export class Match3Engine {
       ctx.save();
       ctx.globalAlpha = (1 - p) * 0.85;
       ctx.strokeStyle = rg.color;
-      ctx.lineWidth = Math.max(1.5, 6 * (1 - p));
+      ctx.lineWidth = Math.max(1.5, 5.5 * (1 - p));
       ctx.beginPath();
       ctx.arc(rg.x, rg.y, rad, 0, Math.PI * 2);
       ctx.stroke();
       ctx.restore();
     }
 
-    // Glossy juice droplets & sugar sparkles
     for (const pt of this.particles) {
       const p = pt.life / pt.maxLife;
       const alpha = 1 - p;
@@ -1296,12 +1257,11 @@ export class Match3Engine {
       } else {
         ctx.fillStyle = pt.color;
         ctx.strokeStyle = '#5C3422';
-        ctx.lineWidth = 1.5;
+        ctx.lineWidth = 1.4;
         ctx.beginPath();
         ctx.arc(0, 0, sz, 0, Math.PI * 2);
         ctx.fill();
         ctx.stroke();
-        // Tiny glossy highlight dot
         ctx.fillStyle = 'rgba(255,255,255,0.75)';
         ctx.beginPath();
         ctx.arc(-sz * 0.3, -sz * 0.3, sz * 0.32, 0, Math.PI * 2);
@@ -1310,17 +1270,15 @@ export class Match3Engine {
       ctx.restore();
     }
 
-    // Warm flash overlay on big combos
     if (this.flashAlpha > 0) {
       ctx.save();
       ctx.globalAlpha = this.flashAlpha;
       ctx.fillStyle = this.flashColor;
-      this._roundRect(ctx, 0, 0, S, S, 20);
+      this._roundRect(ctx, 0, 0, S, S, 18);
       ctx.fill();
       ctx.restore();
     }
 
-    // Kinetic cartoon floating callouts
     for (const fl of this.floaters) {
       const p = fl.life / fl.maxLife;
       const pop = p < 0.18 ? (0.5 + (p / 0.18) * 0.65) : (p < 0.3 ? 1.15 - ((p - 0.18) / 0.12) * 0.15 : 1.0);
@@ -1344,16 +1302,24 @@ export class Match3Engine {
     ctx.restore();
   }
 
-  _drawTile(ctx, t, now) {
+  _drawTile(ctx, t, now, isDragged) {
     const cs = this.cellSize;
-    const cx = this.boardOriginX + (t.x + 0.5) * cs;
-    const cy = this.boardOriginY + (t.y + 0.5) * cs;
+    let cx = this.boardOriginX + (t.x + 0.5) * cs;
+    let cy = this.boardOriginY + (t.y + 0.5) * cs;
+    let dragTilt = 0;
 
-    // Gentle living jelly breathing wobble
+    if (isDragged) {
+      cx += this.dragOffset.x;
+      cy += this.dragOffset.y;
+      dragTilt = (this.dragOffset.x / Math.max(1, cs)) * 0.35;
+    }
+
     const breathAmp = this.feverActive ? 0.045 : 0.02;
     const breath = Math.sin(now * 0.0045 + t.wobblePhase) * breathAmp;
     const isSel = this.selected && this.selected.r === t.r && this.selected.c === t.c;
-    const selBoost = isSel ? (1.08 + Math.sin(now * 0.012) * 0.04) : 1.0;
+    const isHint = this.hintPair && this.hintPair.some((h) => h.r === t.r && h.c === t.c);
+    const hintJump = isHint ? Math.abs(Math.sin(now * 0.007)) * (cs * 0.08) : 0;
+    const selBoost = isDragged ? 1.12 : (isSel ? (1.07 + Math.sin(now * 0.012) * 0.04) : 1.0);
 
     const sx = t.scaleX * (1 + breath) * selBoost;
     const sy = t.scaleY * (1 - breath) * selBoost;
@@ -1361,34 +1327,31 @@ export class Match3Engine {
 
     ctx.save();
     ctx.globalAlpha = t.alpha;
-    ctx.translate(cx, cy);
-    ctx.rotate(t.rot);
+    ctx.translate(cx, cy - hintJump);
+    ctx.rotate(t.rot + dragTilt);
     ctx.scale(sx, sy);
 
-    // Soft grounded shadow underneath jelly
     ctx.fillStyle = 'rgba(92, 52, 34, 0.14)';
     ctx.beginPath();
-    ctx.ellipse(0, drawSize * 0.39, drawSize * 0.34, drawSize * 0.1, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, drawSize * 0.39 + hintJump * 0.5, drawSize * 0.34, drawSize * 0.1, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Special line-blaster golden ribbon halo behind tile
     if (t.special === 'lineH' || t.special === 'lineV') {
       const pulse = 1 + Math.sin(now * 0.01) * 0.08;
       ctx.save();
       ctx.strokeStyle = '#F59E0B';
       ctx.fillStyle = 'rgba(255, 232, 138, 0.55)';
-      ctx.lineWidth = 3;
+      ctx.lineWidth = Math.max(2, cs * 0.045);
       if (t.special === 'lineH') {
-        this._roundRect(ctx, -drawSize * 0.52 * pulse, -drawSize * 0.18, drawSize * 1.04 * pulse, drawSize * 0.36, 10);
+        this._roundRect(ctx, -drawSize * 0.52 * pulse, -drawSize * 0.18, drawSize * 1.04 * pulse, drawSize * 0.36, 9);
       } else {
-        this._roundRect(ctx, -drawSize * 0.18, -drawSize * 0.52 * pulse, drawSize * 0.36, drawSize * 1.04 * pulse, 10);
+        this._roundRect(ctx, -drawSize * 0.18, -drawSize * 0.52 * pulse, drawSize * 0.36, drawSize * 1.04 * pulse, 9);
       }
       ctx.fill();
       ctx.stroke();
       ctx.restore();
     }
 
-    // Choose generated custom artwork sprite
     let img = null;
     if (t.special === 'rainbow') img = this.assets.rainbow;
     else if (t.special === 'bomb') img = this.assets.bomb;
@@ -1397,18 +1360,16 @@ export class Match3Engine {
     if (img && img.complete) {
       ctx.drawImage(img, -drawSize / 2, -drawSize / 2, drawSize, drawSize);
     } else {
-      // Fallback glossy jelly circle while loading
       ctx.fillStyle = TILE_META[t.type]?.color || '#E84A5F';
       ctx.beginPath();
       ctx.arc(0, 0, drawSize * 0.4, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Line-blaster directional arrow badges on top
     if (t.special === 'lineH' || t.special === 'lineV') {
       ctx.fillStyle = '#FFFDF5';
       ctx.strokeStyle = '#5C3422';
-      ctx.lineWidth = 2.2;
+      ctx.lineWidth = Math.max(1.6, cs * 0.032);
       const r = drawSize * 0.42;
       if (t.special === 'lineH') {
         this._drawArrow(ctx, -r, 0, Math.PI);
@@ -1419,7 +1380,6 @@ export class Match3Engine {
       }
     }
 
-    // Honey Jam Lock overlay
     if (t.jammed && this.assets.honeyJam && this.assets.honeyJam.complete) {
       ctx.drawImage(this.assets.honeyJam, -drawSize * 0.54, -drawSize * 0.54, drawSize * 1.08, drawSize * 1.08);
     }
@@ -1428,9 +1388,11 @@ export class Match3Engine {
   }
 
   _drawArrow(ctx, x, y, angle) {
+    const s = Math.max(0.65, this.cellSize / 64);
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
+    ctx.scale(s, s);
     ctx.beginPath();
     ctx.moveTo(7, 0);
     ctx.lineTo(-4, -5.5);
@@ -1456,9 +1418,6 @@ export class Match3Engine {
   }
 }
 
-/**
- * Renders an opponent's live compact 8x8 board on the PvP mini-preview canvas
- */
 export function renderMiniBoard(canvas, compactBoard) {
   if (!canvas) return;
   const ctx = canvas.getContext('2d');
@@ -1466,7 +1425,7 @@ export function renderMiniBoard(canvas, compactBoard) {
   const h = canvas.height;
   ctx.clearRect(0, 0, w, h);
 
-  const pad = 6;
+  const pad = Math.max(2, Math.round(w * 0.035));
   const cs = (Math.min(w, h) - pad * 2) / GRID_SIZE;
 
   ctx.fillStyle = '#F6E6C8';
@@ -1478,7 +1437,7 @@ export function renderMiniBoard(canvas, compactBoard) {
     const x = pad + c * cs;
     const y = pad + r * cs;
     ctx.fillStyle = (r + c) % 2 === 0 ? '#FFF9ED' : '#F1DFBE';
-    ctx.fillRect(x + 1, y + 1, cs - 2, cs - 2);
+    ctx.fillRect(x + 0.5, y + 0.5, cs - 1, cs - 1);
 
     const val = compactBoard?.[i];
     if (val == null || val < 0) continue;
@@ -1489,18 +1448,13 @@ export function renderMiniBoard(canvas, compactBoard) {
 
     ctx.fillStyle = meta.color;
     ctx.beginPath();
-    ctx.arc(x + cs / 2, y + cs / 2, cs * 0.34, 0, Math.PI * 2);
-    ctx.fill();
-
-    ctx.fillStyle = 'rgba(255,255,255,0.45)';
-    ctx.beginPath();
-    ctx.arc(x + cs * 0.38, y + cs * 0.38, cs * 0.11, 0, Math.PI * 2);
+    ctx.arc(x + cs / 2, y + cs / 2, cs * 0.35, 0, Math.PI * 2);
     ctx.fill();
 
     if (jammed) {
       ctx.strokeStyle = '#D97706';
-      ctx.lineWidth = 2.2;
-      ctx.strokeRect(x + 2, y + 2, cs - 4, cs - 4);
+      ctx.lineWidth = Math.max(1.2, cs * 0.14);
+      ctx.strokeRect(x + 1, y + 1, cs - 2, cs - 2);
     }
   }
 }

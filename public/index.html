@@ -2,9 +2,10 @@
 <html lang="zh-Hant">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <title>Wusper Runn — 軟糖莊園消消樂</title>
   <meta name="description" content="Q彈卡通風格網頁消消樂，支援單人挑戰、即時線上匹配與雙人開房對戰，搭配多層次聲學打擊音效。" />
+  <meta name="theme-color" content="#F4E6C8" />
   <link rel="icon" type="image/png" href="/assets/tile-strawberry.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -15,7 +16,7 @@
   <div class="meadow-bg" aria-hidden="true"></div>
   <div class="meadow-vignette" aria-hidden="true"></div>
 
-  <div class="app-shell">
+  <div id="app-shell" class="app-shell">
     <!-- Top Header -->
     <header class="top-bar">
       <button id="btn-home" class="brand-pill" type="button" title="返回大廳">
@@ -29,16 +30,16 @@
       <div class="top-bar-right">
         <div class="online-pill" title="目前線上玩家數">
           <span class="online-dot"></span>
-          <span>線上 <strong id="stat-online">1</strong> 人</span>
+          <span>線上 <strong id="stat-online">1</strong></span>
         </div>
 
         <button id="btn-audio-panel" class="clay-btn clay-cream icon-btn" type="button" aria-label="音效設定">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
             <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
             <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
             <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
           </svg>
-          <span>音效</span>
+          <span class="btn-label-text">音效</span>
         </button>
       </div>
     </header>
@@ -66,21 +67,23 @@
     <!-- LOBBY SCREEN -->
     <main id="screen-lobby" class="screen lobby-screen">
       <section class="hero-card">
-        <div class="jelly-parade" aria-hidden="true">
-          <img src="/assets/tile-strawberry.png" alt="" class="parade-jelly j1" />
-          <img src="/assets/tile-mango.png" alt="" class="parade-jelly j2" />
-          <img src="/assets/tile-matcha.png" alt="" class="parade-jelly j3" />
-          <img src="/assets/tile-blueberry.png" alt="" class="parade-jelly j4" />
-          <img src="/assets/tile-grape.png" alt="" class="parade-jelly j5" />
-          <img src="/assets/tile-peach.png" alt="" class="parade-jelly j6" />
-        </div>
+        <div class="hero-header">
+          <div class="jelly-parade" aria-hidden="true">
+            <img src="/assets/tile-strawberry.png" alt="" class="parade-jelly j1" />
+            <img src="/assets/tile-mango.png" alt="" class="parade-jelly j2" />
+            <img src="/assets/tile-matcha.png" alt="" class="parade-jelly j3" />
+            <img src="/assets/tile-blueberry.png" alt="" class="parade-jelly j4" />
+            <img src="/assets/tile-grape.png" alt="" class="parade-jelly j5" />
+            <img src="/assets/tile-peach.png" alt="" class="parade-jelly j6" />
+          </div>
 
-        <h1 class="hero-title">軟糖莊園消消樂</h1>
-        <p class="hero-sub">三個同款連成直線即消，連擊觸發果凍爆擊、彩虹星糖與蜂蜜干擾對決</p>
+          <h1 class="hero-title">軟糖莊園消消樂</h1>
+          <p class="hero-sub">三個同款連成直線即消，連擊觸發果凍爆擊、彩虹星糖與蜂蜜干擾對決</p>
 
-        <div class="name-row">
-          <label for="input-nickname">你的暱稱</label>
-          <input id="input-nickname" type="text" maxlength="14" placeholder="輸入暱稱（例如：布丁大廚）" />
+          <div class="name-row">
+            <label for="input-nickname">暱稱</label>
+            <input id="input-nickname" type="text" maxlength="14" placeholder="輸入暱稱（例如：布丁大廚）" />
+          </div>
         </div>
 
         <div class="mode-grid">
@@ -90,7 +93,7 @@
               <img src="/assets/ui-crown.png" alt="" class="mode-emblem" />
               <div>
                 <h2>單人挑戰</h2>
-                <p>個人高分紀錄：<strong id="best-score-label">0</strong></p>
+                <p>個人最高分：<strong id="best-score-label">0</strong></p>
               </div>
             </div>
             <div class="mode-btn-stack">
@@ -111,10 +114,10 @@
             <div class="mode-btn-stack">
               <button id="btn-quick-match" class="clay-btn clay-sky" type="button">快速線上匹配</button>
               <div class="room-inline">
-                <button id="btn-create-room" class="clay-btn clay-butter" type="button">建立對戰房</button>
+                <button id="btn-create-room" class="clay-btn clay-butter sm-btn" type="button">建房</button>
                 <div class="join-group">
-                  <input id="input-room-code" type="text" maxlength="6" placeholder="輸入房號" />
-                  <button id="btn-join-room" class="clay-btn clay-cream" type="button">加入</button>
+                  <input id="input-room-code" type="text" maxlength="6" placeholder="輸入房號" autocomplete="off" />
+                  <button id="btn-join-room" class="clay-btn clay-cream sm-btn" type="button">加入</button>
                 </div>
               </div>
               <button id="btn-ai-duel" class="clay-btn clay-cream sm-btn" type="button">與軟糖 AI 練習對戰</button>
@@ -126,15 +129,15 @@
         <div class="legend-strip">
           <div class="legend-item">
             <img src="/assets/tile-bomb.png" alt="" />
-            <span><strong>L / T 型消除</strong>：焦糖炸彈 (3x3 爆破)</span>
+            <span><strong>L / T 型</strong>：焦糖炸彈</span>
           </div>
           <div class="legend-item">
             <img src="/assets/tile-rainbow.png" alt="" />
-            <span><strong>5 連直線</strong>：彩虹星糖 (同色全清)</span>
+            <span><strong>5 連直線</strong>：彩虹星糖</span>
           </div>
           <div class="legend-item">
             <img src="/assets/fx-honey-jam.png" alt="" />
-            <span><strong>雙人連擊</strong>：發射蜂蜜果凍鎖干擾對手</span>
+            <span><strong>雙人連擊</strong>：蜂蜜干擾鎖</span>
           </div>
         </div>
       </section>
@@ -167,13 +170,20 @@
     <!-- GAMEPLAY SCREEN -->
     <main id="screen-game" class="screen game-screen hidden">
       <div class="game-layout">
-        <!-- Left HUD Column -->
+        <!-- Left HUD Column (Desktop) / Compact Top Ribbon (Mobile) -->
         <aside class="hud-panel">
           <div class="hud-card">
-            <div class="hud-mode-tag" id="hud-mode-badge">限時衝分</div>
+            <div class="hud-top-meta">
+              <div class="hud-mode-tag" id="hud-mode-badge">限時衝分</div>
+              <div class="hud-combo-pill">
+                <span>連擊</span>
+                <strong id="hud-combo">x0</strong>
+              </div>
+            </div>
+
             <div class="hud-stat-row">
               <div class="stat-block">
-                <span class="stat-label">目前分數</span>
+                <span class="stat-label">分數</span>
                 <strong id="hud-score" class="stat-value">0</strong>
               </div>
               <div class="stat-block">
@@ -183,25 +193,21 @@
             </div>
 
             <div class="stat-sub-row">
-              <span>連擊：<strong id="hud-combo">x0</strong></span>
               <span>最高連擊：<strong id="hud-max-combo">x0</strong></span>
+              <span id="hud-fever-inline" class="fever-chip">FEVER <strong id="hud-fever-text">0%</strong></span>
             </div>
 
             <!-- Fever Bar -->
-            <div class="meter-wrap">
-              <div class="meter-head">
-                <span>FEVER 能量 (2x 分數)</span>
-                <strong id="hud-fever-text">0%</strong>
-              </div>
+            <div class="meter-wrap fever-meter-wrap">
               <div class="meter-track">
                 <div id="hud-fever-fill" class="meter-fill fever-fill"></div>
               </div>
             </div>
 
             <!-- Player HP (PvP only) -->
-            <div id="hud-my-hp-wrap" class="meter-wrap hidden">
+            <div id="hud-my-hp-wrap" class="meter-wrap hp-meter-wrap hidden">
               <div class="meter-head">
-                <span>我的防線體力</span>
+                <span>我的防線</span>
                 <strong id="hud-my-hp-text">100</strong>
               </div>
               <div class="meter-track">
@@ -210,7 +216,7 @@
             </div>
           </div>
 
-          <div class="hud-actions">
+          <div class="hud-actions desktop-only-actions">
             <button id="btn-restart-solo" class="clay-btn clay-butter sm-btn" type="button">重新開始</button>
             <button id="btn-leave-game" class="clay-btn clay-cream sm-btn" type="button">返回大廳</button>
           </div>
@@ -218,6 +224,23 @@
 
         <!-- Center Board Stage -->
         <section class="board-stage">
+          <!-- Mobile Compact PvP Opponent Strip (visible <= 960px in PvP only) -->
+          <div id="mobile-opp-strip" class="mobile-opp-strip hidden">
+            <div class="mob-opp-info">
+              <div class="mob-opp-row">
+                <span class="mob-opp-tag">對手</span>
+                <strong id="mob-opp-name" class="mob-opp-name">等待中</strong>
+                <strong id="mob-opp-score" class="mob-opp-score">0</strong>
+              </div>
+              <div class="meter-track mob-hp-track">
+                <div id="mob-opp-hp-fill" class="meter-fill opp-hp-fill"></div>
+              </div>
+            </div>
+            <div class="mob-mini-wrap">
+              <canvas id="mob-opp-canvas" width="96" height="96" aria-label="對手即時縮圖"></canvas>
+            </div>
+          </div>
+
           <div id="board-frame" class="board-frame">
             <canvas id="game-canvas" width="560" height="560" aria-label="消消樂遊戲棋盤"></canvas>
             <!-- Countdown Overlay -->
@@ -225,14 +248,20 @@
               <span id="countdown-text">3</span>
             </div>
           </div>
+
+          <!-- Mobile Bottom Action Dock -->
+          <div class="mobile-dock">
+            <button id="btn-mob-restart" class="clay-btn clay-butter sm-btn" type="button">重新開始</button>
+            <button id="btn-mob-leave" class="clay-btn clay-cream sm-btn" type="button">返回大廳</button>
+          </div>
         </section>
 
-        <!-- Right Opponent Column (PvP only) -->
+        <!-- Right Opponent Column (Desktop PvP only) -->
         <aside id="opponent-panel" class="opponent-panel hidden">
-          <div class="hud-card opp-card">
+          <div id="opp-card" class="hud-card opp-card">
             <div class="opp-header">
               <img src="/assets/ui-pvp-crest.png" alt="" class="opp-icon" />
-              <div>
+              <div class="opp-title-col">
                 <span class="stat-label">對手</span>
                 <strong id="opp-name" class="opp-name">等待中</strong>
               </div>
@@ -254,7 +283,7 @@
             </div>
 
             <div class="mini-board-wrap">
-              <canvas id="opp-canvas" width="180" height="180" aria-label="對手即時棋盤縮圖"></canvas>
+              <canvas id="opp-canvas" width="184" height="184" aria-label="對手即時棋盤縮圖"></canvas>
             </div>
             <p id="opp-status-note" class="opp-note">連消 4 顆或 2 連擊可送出蜂蜜鎖！</p>
           </div>
