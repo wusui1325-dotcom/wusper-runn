@@ -1,0 +1,15 @@
+{
+  "name": "wusper-runn",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Wusper Runn - Bouncy cartoon Match-3 web game with real-time 1v1 matchmaking & PvP on Cloudflare Workers + Durable Objects",
+  "private": false,
+  "license": "MIT",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy"
+  },
+  "devDependencies": {
+    "wrangler": "^3.114.0"
+  }
+}
