@@ -1,6 +1,7 @@
 /**
  * Wusper Runn - Cloudflare Worker + Durable Objects
  * Real-time Matchmaking (RunnMatchmaker) & 1v1 PvP Battle Rooms (RunnRoom)
+ * Serves static assets with smart cache headers (no-cache for HTML/JS/CSS, long cache for images).
  */
 
 const ROOM_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -31,8 +32,9 @@ export default {
       return Response.json({
         ok: true,
         service: 'wusper-runn',
+        version: '20261229-3',
         ts: Date.now()
-      });
+      }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
     if (url.pathname === '/api/stats') {
@@ -64,23 +66,30 @@ export default {
     }
 
     if (env.ASSETS) {
-      return env.ASSETS.fetch(request);
+      const resp = await env.ASSETS.fetch(request);
+      const headers = new Headers(resp.headers);
+      const p = url.pathname;
+      if (p === '/' || p.endsWith('.html') || p.endsWith('.js') || p.endsWith('.css')) {
+        headers.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+      } else if (p.startsWith('/assets/')) {
+        headers.set('Cache-Control', 'public, max-age=604800');
+      }
+      return new Response(resp.body, {
+        status: resp.status,
+        statusText: resp.statusText,
+        headers
+      });
     }
     return new Response('Not Found', { status: 404 });
   }
 };
 
-/**
- * Global Matchmaking Lobby Durable Object
- * - Tracks online players in lobby
- * - Handles instant FIFO quick-match pairing
- */
 export class RunnMatchmaker {
   constructor(state, env) {
     this.state = state;
     this.env = env;
-    this.sockets = new Map(); // id -> { ws, name, queuing, joinedAt }
-    this.queue = []; // array of client ids
+    this.sockets = new Map();
+    this.queue = [];
   }
 
   async fetch(request) {
@@ -90,7 +99,7 @@ export class RunnMatchmaker {
       return Response.json({
         online: this.sockets.size,
         queuing: this.queue.length
-      });
+      }, { headers: { 'Cache-Control': 'no-store' } });
     }
 
     const pair = new WebSocketPair();
@@ -135,12 +144,10 @@ export class RunnMatchmaker {
       this.send(client.ws, { type: 'pong', online: this.sockets.size, queuing: this.queue.length });
       return;
     }
-
     if (msg.type === 'set_name') {
       client.name = sanitizeName(msg.name);
       return;
     }
-
     if (msg.type === 'queue_join') {
       client.name = sanitizeName(msg.name || client.name);
       if (!client.queuing) {
@@ -157,14 +164,12 @@ export class RunnMatchmaker {
       this.broadcastStats();
       return;
     }
-
     if (msg.type === 'queue_leave') {
       this.removeFromQueue(id);
       this.send(client.ws, { type: 'queue_status', queuing: false, online: this.sockets.size });
       this.broadcastStats();
       return;
     }
-
     if (msg.type === 'create_room') {
       this.removeFromQueue(id);
       const roomCode = randomRoomCode(4);
@@ -201,9 +206,7 @@ export class RunnMatchmaker {
 
   cleanupClosed() {
     for (const [id, c] of this.sockets.entries()) {
-      if (c.ws.readyState !== 1) {
-        this.sockets.delete(id);
-      }
+      if (c.ws.readyState !== 1) this.sockets.delete(id);
     }
     this.queue = this.queue.filter((id) => this.sockets.has(id));
   }
@@ -216,31 +219,21 @@ export class RunnMatchmaker {
       queuing: this.queue.length
     });
     for (const c of this.sockets.values()) {
-      try {
-        c.ws.send(payload);
-      } catch (_) {}
+      try { c.ws.send(payload); } catch (_) {}
     }
   }
 
   send(ws, obj) {
-    try {
-      ws.send(JSON.stringify(obj));
-    } catch (_) {}
+    try { ws.send(JSON.stringify(obj)); } catch (_) {}
   }
 }
 
-/**
- * 1v1 PvP Battle Room Durable Object
- * - Supports 2 players (Quick Match or Room Code)
- * - Synchronizes match start, 90s battle timer, live score/combo/mini-board,
- *   Honey Jam attack sends, KO detection, and instant rematch
- */
 export class RunnRoom {
   constructor(state, env) {
     this.state = state;
     this.env = env;
-    this.players = new Map(); // slot (0 or 1) -> { id, ws, name, score, maxCombo, hp, board, ready, rematch }
-    this.phase = 'waiting'; // waiting | countdown | playing | finished
+    this.players = new Map();
+    this.phase = 'waiting';
     this.matchSeed = 0;
     this.startAt = 0;
     this.durationMs = 90000;
@@ -287,11 +280,8 @@ export class RunnRoom {
       this.players.delete(slot);
       if (this.phase === 'playing' || this.phase === 'countdown') {
         const other = this.getOpponent(slot);
-        if (other) {
-          this.finishMatch(other.slot, 'opponent_left');
-        } else {
-          this.resetRoom();
-        }
+        if (other) this.finishMatch(other.slot, 'opponent_left');
+        else this.resetRoom();
       } else {
         this.broadcastRoomState();
       }
@@ -300,13 +290,7 @@ export class RunnRoom {
     server.addEventListener('close', onDisconnect);
     server.addEventListener('error', onDisconnect);
 
-    this.send(server, {
-      type: 'room_joined',
-      slot,
-      name: player.name,
-      phase: this.phase
-    });
-
+    this.send(server, { type: 'room_joined', slot, name: player.name, phase: this.phase });
     this.broadcastRoomState();
 
     if (this.players.size === 2 && this.phase === 'waiting') {
@@ -345,10 +329,7 @@ export class RunnRoom {
           board: me.board
         });
       }
-
-      if (me.hp <= 0 && opp) {
-        this.finishMatch(opp.slot, 'ko');
-      }
+      if (me.hp <= 0 && opp) this.finishMatch(opp.slot, 'ko');
       return;
     }
 
@@ -357,12 +338,7 @@ export class RunnRoom {
       const label = String(msg.label || 'COMBO').slice(0, 24);
       const opp = this.getOpponent(slot);
       if (opp) {
-        this.send(opp.ws, {
-          type: 'incoming_attack',
-          power,
-          label,
-          from: me.name
-        });
+        this.send(opp.ws, { type: 'incoming_attack', power, label, from: me.name });
       }
       return;
     }
@@ -372,9 +348,7 @@ export class RunnRoom {
       const opp = this.getOpponent(slot);
       if (opp) {
         this.send(opp.ws, { type: 'opponent_rematch' });
-        if (opp.rematch) {
-          this.startCountdown();
-        }
+        if (opp.rematch) this.startCountdown();
       }
       return;
     }
@@ -384,44 +358,24 @@ export class RunnRoom {
     this.phase = 'countdown';
     this.matchSeed = Math.floor(Math.random() * 2147483647);
     for (const p of this.players.values()) {
-      p.score = 0;
-      p.maxCombo = 0;
-      p.hp = 100;
-      p.jamCount = 0;
-      p.board = [];
-      p.rematch = false;
+      p.score = 0; p.maxCombo = 0; p.hp = 100; p.jamCount = 0; p.board = []; p.rematch = false;
     }
 
-    const p0 = this.players.get(0);
-    const p1 = this.players.get(1);
-    const roster = [
-      p0 ? { slot: 0, name: p0.name } : null,
-      p1 ? { slot: 1, name: p1.name } : null
-    ].filter(Boolean);
+    const roster = [this.players.get(0), this.players.get(1)]
+      .filter(Boolean)
+      .map((p) => ({ slot: p.slot, name: p.name }));
 
-    this.broadcast({
-      type: 'match_countdown',
-      seed: this.matchSeed,
-      durationMs: this.durationMs,
-      players: roster
-    });
+    this.broadcast({ type: 'match_countdown', seed: this.matchSeed, durationMs: this.durationMs, players: roster });
 
     setTimeout(() => {
       if (this.players.size < 2 || this.phase !== 'countdown') return;
       this.phase = 'playing';
       this.startAt = Date.now();
-      this.broadcast({
-        type: 'match_start',
-        seed: this.matchSeed,
-        startAt: this.startAt,
-        durationMs: this.durationMs
-      });
+      this.broadcast({ type: 'match_start', seed: this.matchSeed, startAt: this.startAt, durationMs: this.durationMs });
 
       if (this.endTimer) clearTimeout(this.endTimer);
       this.endTimer = setTimeout(() => {
-        if (this.phase === 'playing') {
-          this.finishByScore();
-        }
+        if (this.phase === 'playing') this.finishByScore();
       }, this.durationMs + 500);
     }, 3000);
   }
@@ -429,93 +383,56 @@ export class RunnRoom {
   finishByScore() {
     const p0 = this.players.get(0);
     const p1 = this.players.get(1);
-    if (!p0 && !p1) {
-      this.resetRoom();
-      return;
-    }
+    if (!p0 && !p1) return this.resetRoom();
     if (p0 && !p1) return this.finishMatch(0, 'opponent_left');
     if (p1 && !p0) return this.finishMatch(1, 'opponent_left');
 
-    let winnerSlot = -1; // draw
+    let winnerSlot = -1;
     if (p0.score > p1.score) winnerSlot = 0;
     else if (p1.score > p0.score) winnerSlot = 1;
     else if (p0.hp > p1.hp) winnerSlot = 0;
     else if (p1.hp > p0.hp) winnerSlot = 1;
-
     this.finishMatch(winnerSlot, 'time_up');
   }
 
   finishMatch(winnerSlot, reason) {
     if (this.phase === 'finished') return;
     this.phase = 'finished';
-    if (this.endTimer) {
-      clearTimeout(this.endTimer);
-      this.endTimer = null;
-    }
-
-    const summary = [];
-    for (const p of this.players.values()) {
-      summary.push({
-        slot: p.slot,
-        name: p.name,
-        score: p.score,
-        maxCombo: p.maxCombo,
-        hp: p.hp
-      });
-    }
-
-    this.broadcast({
-      type: 'match_end',
-      winnerSlot,
-      reason,
-      summary
-    });
+    if (this.endTimer) { clearTimeout(this.endTimer); this.endTimer = null; }
+    const summary = Array.from(this.players.values()).map((p) => ({
+      slot: p.slot, name: p.name, score: p.score, maxCombo: p.maxCombo, hp: p.hp
+    }));
+    this.broadcast({ type: 'match_end', winnerSlot, reason, summary });
   }
 
   resetRoom() {
     this.phase = 'waiting';
-    if (this.endTimer) {
-      clearTimeout(this.endTimer);
-      this.endTimer = null;
-    }
+    if (this.endTimer) { clearTimeout(this.endTimer); this.endTimer = null; }
   }
 
-  getOpponent(slot) {
-    return this.players.get(slot === 0 ? 1 : 0) || null;
-  }
+  getOpponent(slot) { return this.players.get(slot === 0 ? 1 : 0) || null; }
 
   pruneClosed() {
     for (const [slot, p] of this.players.entries()) {
-      if (p.ws.readyState !== 1) {
-        this.players.delete(slot);
-      }
+      if (p.ws.readyState !== 1) this.players.delete(slot);
     }
   }
 
   broadcastRoomState() {
-    const players = [];
-    for (const p of this.players.values()) {
-      players.push({ slot: p.slot, name: p.name, score: p.score, hp: p.hp });
-    }
-    this.broadcast({
-      type: 'room_state',
-      phase: this.phase,
-      players
-    });
+    const players = Array.from(this.players.values()).map((p) => ({
+      slot: p.slot, name: p.name, score: p.score, hp: p.hp
+    }));
+    this.broadcast({ type: 'room_state', phase: this.phase, players });
   }
 
   broadcast(obj) {
     const raw = JSON.stringify(obj);
     for (const p of this.players.values()) {
-      try {
-        p.ws.send(raw);
-      } catch (_) {}
+      try { p.ws.send(raw); } catch (_) {}
     }
   }
 
   send(ws, obj) {
-    try {
-      ws.send(JSON.stringify(obj));
-    } catch (_) {}
+    try { ws.send(JSON.stringify(obj)); } catch (_) {}
   }
 }

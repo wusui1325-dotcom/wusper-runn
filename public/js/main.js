@@ -1,13 +1,12 @@
 /**
- * Wusper Runn - Main Application Controller
- * Coordinates Lobby, Single Player (Timed / Endless), Online Quick Match,
- * Private Room Code PvP, Smart AI Practice Duel, Responsive ResizeObserver,
- * Mobile PvP Strip Sync, Audio Mixer, and 60fps Canvas loop.
+ * Wusper Runn - Main Application Controller (v20261229-3)
+ * Progressive multi-step navigation (Home -> Solo / PvP -> Waiting -> Game),
+ * First-move gentle guide, ResizeObserver, Mobile PvP Strip Sync, and 60fps loop.
  */
 
-import { RunnAudioEngine } from './audio-engine.js';
-import { Match3Engine, TILE_META, renderMiniBoard } from './game-core.js';
-import { RunnNetClient } from './net-client.js';
+import { RunnAudioEngine } from './audio-engine.js?v=20261229-3';
+import { Match3Engine, TILE_META, renderMiniBoard } from './game-core.js?v=20261229-3';
+import { RunnNetClient } from './net-client.js?v=20261229-3';
 
 const $ = (id) => document.getElementById(id);
 
@@ -26,6 +25,7 @@ const assets = {
 
 const BEST_KEY = 'wusper_runn_best_score';
 const NAME_KEY = 'wusper_runn_nickname';
+const SEEN_TIP_KEY = 'wusper_runn_seen_tip';
 
 let bestScore = Number(localStorage.getItem(BEST_KEY) || 0);
 let nickname = localStorage.getItem(NAME_KEY) || ('軟糖旅人' + Math.floor(100 + Math.random() * 900));
@@ -59,10 +59,12 @@ function formatTime(sec) {
   return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
 }
 
+const SCREENS = ['lobby', 'solo-menu', 'pvp-menu', 'waiting', 'game'];
+
 function showScreen(name) {
-  $('screen-lobby').classList.toggle('hidden', name !== 'lobby');
-  $('screen-waiting').classList.toggle('hidden', name !== 'waiting');
-  $('screen-game').classList.toggle('hidden', name !== 'game');
+  for (const s of SCREENS) {
+    $(`screen-${s}`).classList.toggle('hidden', s !== name);
+  }
   $('app-shell').classList.toggle('in-game', name === 'game');
   if (name !== 'game') {
     $('app-shell').classList.remove('pvp-mode');
@@ -88,13 +90,21 @@ function pulseOpponentHit() {
   }
 }
 
+function dismissFirstMoveTip() {
+  const tip = $('first-move-tip');
+  if (tip && !tip.classList.contains('hidden')) {
+    tip.classList.add('hidden');
+    localStorage.setItem(SEEN_TIP_KEY, '1');
+  }
+}
+
 // ---- Match-3 Engine Instance ----
 const engine = new Match3Engine($('game-canvas'), assets, audio, {
-  onScore: ({ score, combo, maxCombo, fever, feverActive }) => {
+  onScore: ({ score, combo, fever, feverActive }) => {
+    dismissFirstMoveTip();
     $('hud-score').textContent = score.toLocaleString();
     $('hud-combo').textContent = `x${combo}`;
-    $('hud-max-combo').textContent = `x${maxCombo}`;
-    $('hud-fever-text').textContent = feverActive ? '2X!' : `${Math.round(fever)}%`;
+    $('hud-fever-text').textContent = feverActive ? 'FEVER 2X!' : `FEVER ${Math.round(fever)}%`;
     $('hud-fever-fill').style.width = `${Math.min(100, fever)}%`;
     $('board-frame').classList.toggle('fever-glow', !!feverActive);
 
@@ -105,7 +115,7 @@ const engine = new Match3Engine($('game-canvas'), assets, audio, {
     }
   },
   onFeverChange: (fever, active) => {
-    $('hud-fever-text').textContent = active ? '2X!' : `${Math.round(fever)}%`;
+    $('hud-fever-text').textContent = active ? 'FEVER 2X!' : `FEVER ${Math.round(fever)}%`;
     $('hud-fever-fill').style.width = `${Math.min(100, fever)}%`;
     $('board-frame').classList.toggle('fever-glow', !!active);
   },
@@ -118,7 +128,7 @@ const engine = new Match3Engine($('game-canvas'), assets, audio, {
       const dmg = Math.min(18, power * 3 + 2);
       aiState.hp = Math.max(0, aiState.hp - dmg);
       updateOpponentHud(aiState.score, aiState.hp, aiState.board);
-      showToast(`命中軟糖 AI！造成 ${dmg} 點防線壓力`);
+      showToast(`命中軟糖 AI！防線 -${dmg}`);
       if (aiState.hp <= 0) {
         finishLocalMatch(true, '成功擊破軟糖 AI 防線！');
       }
@@ -138,7 +148,6 @@ const engine = new Match3Engine($('game-canvas'), assets, audio, {
   }
 });
 
-// Automatic sharp ResizeObserver on board frame for mobile orientation / viewport shifts
 if (typeof ResizeObserver !== 'undefined') {
   const ro = new ResizeObserver(() => {
     if (!$('screen-game').classList.contains('hidden')) {
@@ -156,7 +165,7 @@ const net = new RunnNetClient({
   onQueueStatus: ({ queuing }) => {
     if (queuing) {
       $('waiting-title').textContent = '正在線上匹配對手...';
-      $('waiting-desc').textContent = '只要有另一位玩家加入就會立即開戰！';
+      $('waiting-desc').textContent = '只要有另一位玩家加入就會立即開戰';
       $('room-code-box').classList.add('hidden');
       showScreen('waiting');
     }
@@ -167,8 +176,8 @@ const net = new RunnNetClient({
     net.joinRoom(roomCode, getPlayerName());
   },
   onRoomCreated: (roomCode) => {
-    $('waiting-title').textContent = '對戰房間已建立';
-    $('waiting-desc').textContent = '等待朋友輸入房號加入，加入後自動倒數開戰';
+    $('waiting-title').textContent = '房間已建立';
+    $('waiting-desc').textContent = '朋友輸入房號加入後自動倒數開戰';
     $('display-room-code').textContent = roomCode;
     $('room-code-box').classList.remove('hidden');
     showScreen('waiting');
@@ -205,7 +214,7 @@ const net = new RunnNetClient({
   },
   onIncomingAttack: ({ power, label, from }) => {
     engine.receiveAttack(power, label);
-    showToast(`${from} 發動 ${label}！蜂蜜鎖來襲！`);
+    showToast(`${from} 發動 ${label}！蜂蜜鎖來襲`);
   },
   onMatchEnd: ({ winnerSlot, reason, summary }) => {
     stopTimers();
@@ -214,16 +223,16 @@ const net = new RunnNetClient({
     const oppSum = summary.find((s) => s.slot !== mySlot) || { score: oppScore };
 
     let title = '平手！';
-    let sub = '雙方勢均力敵，再來一場定勝負吧！';
+    let sub = '雙方勢均力敵，再來一場定勝負吧';
     let won = false;
     if (winnerSlot === mySlot) {
       won = true;
       title = '對戰勝利！';
-      sub = reason === 'ko' ? '成功擊破對手防線！' : reason === 'opponent_left' ? '對手已離開房間，你獲得勝利！' : '時間到，你的分數領先對手！';
+      sub = reason === 'ko' ? '成功擊破對手防線！' : reason === 'opponent_left' ? '對手已離開房間，你獲得勝利' : '時間到，你的分數領先對手';
       audio.playVictory();
     } else if (winnerSlot !== -1) {
       title = '惜敗！';
-      sub = reason === 'ko' ? '防線被蜂蜜攻勢擊破了！' : '時間到，對手分數略勝一籌！';
+      sub = reason === 'ko' ? '防線被蜂蜜攻勢擊破了' : '時間到，對手分數略勝一籌';
       audio.playDefeat();
     } else {
       audio.playVictory();
@@ -246,7 +255,7 @@ const net = new RunnNetClient({
   },
   onRoomError: (msg) => {
     showToast(msg);
-    showScreen('lobby');
+    showScreen('pvp-menu');
   }
 });
 
@@ -276,25 +285,21 @@ function prepareGameUI(mode) {
   $('mobile-opp-strip').classList.toggle('hidden', !isPvp);
   $('hud-my-hp-wrap').classList.toggle('hidden', !isPvp);
   $('btn-restart-solo').classList.toggle('hidden', isPvp);
-  $('btn-mob-restart').classList.toggle('hidden', isPvp);
 
-  const badgeMap = {
-    solo_timed: '單人限時',
-    solo_endless: '無盡舒壓',
-    pvp: '線上對戰',
-    ai_pvp: 'AI 練習戰'
-  };
-  $('hud-mode-badge').textContent = badgeMap[mode] || '遊戲中';
-  $('hud-timer-label').textContent = mode === 'solo_endless' ? '已遊玩' : '剩餘';
-
+  $('hud-timer-label').textContent = mode === 'solo_endless' ? '時間' : '剩餘';
   $('hud-score').textContent = '0';
   $('hud-combo').textContent = 'x0';
-  $('hud-max-combo').textContent = 'x0';
-  $('hud-fever-text').textContent = '0%';
+  $('hud-fever-text').textContent = 'FEVER 0%';
   $('hud-fever-fill').style.width = '0%';
   $('hud-my-hp-text').textContent = '100';
   $('hud-my-hp-fill').style.width = '100%';
   $('board-frame').classList.remove('fever-glow');
+
+  // Show gentle first-move tip only if player hasn't made a match yet
+  const tip = $('first-move-tip');
+  if (tip) {
+    tip.classList.toggle('hidden', !!localStorage.getItem(SEEN_TIP_KEY));
+  }
 
   showScreen('game');
   $('app-shell').classList.toggle('pvp-mode', isPvp);
@@ -382,7 +387,7 @@ function startSolo(mode) {
     audio.playVictory();
     openResultModal({
       title: '時間到！',
-      subtitle: engine.score >= bestScore && engine.score > 0 ? '刷新個人最高紀錄！' : '精彩的一局，再挑戰更高連擊吧！',
+      subtitle: engine.score >= bestScore && engine.score > 0 ? '刷新個人最高紀錄！' : '精彩的一局，再挑戰更高連擊吧',
       emblem: '/assets/ui-crown.png',
       myScore: engine.score,
       maxCombo: engine.maxCombo,
@@ -411,7 +416,7 @@ function startAiDuel() {
     engine.locked = false;
     startClock(90, () => {
       const won = engine.score >= aiState.score;
-      finishLocalMatch(won, won ? '時間到，你的分數領先軟糖 AI！' : '時間到，軟糖 AI 險勝一籌！');
+      finishLocalMatch(won, won ? '時間到，你的分數領先軟糖 AI' : '時間到，軟糖 AI 險勝一籌');
     });
 
     aiInterval = setInterval(() => {
@@ -460,7 +465,30 @@ function openResultModal({ title, subtitle, emblem, myScore, maxCombo, oppScore:
   $('modal-result').classList.remove('hidden');
 }
 
-// ---- UI Event Bindings ----
+// ---- Progressive Navigation & UI Bindings ----
+
+$('btn-enter-solo').addEventListener('click', () => {
+  audio.unlock();
+  audio.playPick(2);
+  showScreen('solo-menu');
+});
+
+$('btn-enter-pvp').addEventListener('click', () => {
+  audio.unlock();
+  audio.playPick(5);
+  showScreen('pvp-menu');
+});
+
+$('btn-back-solo').addEventListener('click', () => showScreen('lobby'));
+$('btn-back-pvp').addEventListener('click', () => showScreen('lobby'));
+
+$('btn-open-guide').addEventListener('click', () => {
+  audio.unlock();
+  $('modal-guide').classList.remove('hidden');
+});
+$('btn-close-guide').addEventListener('click', () => {
+  $('modal-guide').classList.add('hidden');
+});
 
 $('btn-solo-timed').addEventListener('click', () => startSolo('solo_timed'));
 $('btn-solo-endless').addEventListener('click', () => startSolo('solo_endless'));
@@ -506,12 +534,10 @@ $('btn-copy-room').addEventListener('click', () => {
 $('btn-cancel-wait').addEventListener('click', () => {
   net.leaveQueue();
   net.leaveRoom();
-  showScreen('lobby');
+  showScreen('pvp-menu');
 });
 
-const restartSolo = () => startSolo(currentMode);
-$('btn-restart-solo').addEventListener('click', restartSolo);
-$('btn-mob-restart').addEventListener('click', restartSolo);
+$('btn-restart-solo').addEventListener('click', () => startSolo(currentMode));
 
 const goLobby = () => {
   stopTimers();
@@ -519,11 +545,11 @@ const goLobby = () => {
   net.leaveQueue();
   net.leaveRoom();
   $('modal-result').classList.add('hidden');
+  $('modal-guide').classList.add('hidden');
   showScreen('lobby');
 };
 
 $('btn-leave-game').addEventListener('click', goLobby);
-$('btn-mob-leave').addEventListener('click', goLobby);
 $('btn-home').addEventListener('click', goLobby);
 $('btn-result-lobby').addEventListener('click', goLobby);
 
@@ -561,7 +587,7 @@ $('btn-toggle-bgm').addEventListener('click', () => {
 $('btn-toggle-mute').addEventListener('click', () => {
   audio.unlock();
   audio.setMuted(!audio.muted);
-  $('btn-toggle-mute').textContent = audio.muted ? '取消靜音' : '全部靜音';
+  $('btn-toggle-mute').textContent = audio.muted ? '取消靜音' : '靜音';
 });
 
 window.addEventListener('resize', () => {
