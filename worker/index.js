@@ -32,7 +32,7 @@ export default {
       return Response.json({
         ok: true,
         service: 'wusper-runn',
-        version: '20261230-7',
+        version: '20261230-8',
         ts: Date.now()
       }, { headers: { 'Cache-Control': 'no-store' } });
     }
@@ -228,7 +228,7 @@ export class RunnMatchmaker {
   }
 }
 
-const CROWN_TARGET_SCORE = 12000;
+const CROWN_TARGET_SCORE = 120000;
 const OVERDRIVE_REMAINING_MS = 20000;
 const SUDDEN_DEATH_MS = 15000;
 
@@ -335,7 +335,7 @@ export class RunnRoom {
         });
       }
 
-      // Victory Path 2: Crown Target Score (12,000+) while holding >= 50% tug momentum
+      // Victory Path 2: Crown Target Score (120,000+) while holding >= 50% tug momentum
       const myTug = slot === 0 ? this.tug : (100 - this.tug);
       if (me.score >= CROWN_TARGET_SCORE && myTug >= 50) {
         this.finishMatch(slot, 'crown_target');

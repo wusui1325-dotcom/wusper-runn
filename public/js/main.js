@@ -4,10 +4,10 @@
  * First-move gentle guide, ResizeObserver, Mobile PvP Strip Sync, and 60fps loop.
  */
 
-import { RunnAudioEngine } from './audio-engine.js?v=20261230-7';
-import { Match3Engine, TILE_META, renderMiniBoard } from './game-core.js?v=20261230-7';
-import { RunnNetClient } from './net-client.js?v=20261230-7';
-import { AchievementManager } from './achievements.js?v=20261230-7';
+import { RunnAudioEngine } from './audio-engine.js?v=20261230-8';
+import { Match3Engine, TILE_META, renderMiniBoard } from './game-core.js?v=20261230-8';
+import { RunnNetClient } from './net-client.js?v=20261230-8';
+import { AchievementManager } from './achievements.js?v=20261230-8';
 
 const $ = (id) => document.getElementById(id);
 
@@ -52,7 +52,7 @@ let lastMilestoneScore = 0;
 const achToastQueue = [];
 let achToastBusy = false;
 
-const CROWN_TARGET_SCORE = 12000;
+const CROWN_TARGET_SCORE = 120000;
 const PARRY_WINDOW_MS = 2200;
 let myTug = 50; // 0..100 from MY perspective
 let pvpOverdrive = false;
@@ -180,7 +180,7 @@ function updateTugUI() {
   } else if (pvpOverdrive) {
     badge.textContent = '最終 20 秒！推力 x1.6 逆轉時刻';
   } else {
-    badge.textContent = '推滿 100% KO 或先達 12,000 分';
+    badge.textContent = '推滿 100% KO 或先達 120,000 分';
   }
 }
 
@@ -374,9 +374,9 @@ const engine = new Match3Engine($('game-canvas'), assets, audio, {
     if (currentMode === 'pvp') {
       net.sendState(snapshot);
     } else if (currentMode === 'ai_pvp' && engine.running) {
-      // Victory Path 2 for AI PvP: 12,000 Crown Target Score while holding >= 50% tug
+      // Victory Path 2 for AI PvP: 120,000 Crown Target Score while holding >= 50% tug
       if (snapshot.score >= CROWN_TARGET_SCORE && myTug >= 50) {
-        finishLocalMatch(true, '率先達成 12,000 分皇冠目標！提前奪冠！');
+        finishLocalMatch(true, '率先達成 120,000 分皇冠目標！提前奪冠！');
       }
     }
   }
@@ -488,7 +488,7 @@ const net = new RunnNetClient({
         : reason === 'sudden_death_ko' ? '驟死賽絕殺勝利！'
         : '對戰勝利！';
       sub = reason === 'ko_domination' ? '勢力推滿 100%，徹底壓垮對手防線！'
-        : reason === 'crown_target' ? '率先突破 12,000 分並保持優勢，提前奪冠！'
+        : reason === 'crown_target' ? '率先突破 120,000 分並保持優勢，提前奪冠！'
         : reason === 'sudden_death_ko' ? '在 15 秒驟死賽打出致勝連擊！'
         : reason === 'opponent_left' ? '對手已離開房間，你獲得勝利'
         : '時間到，你的對戰勢力領先對手！';
@@ -499,7 +499,7 @@ const net = new RunnNetClient({
         : reason === 'sudden_death_ko' ? '驟死賽惜敗！'
         : '惜敗！';
       sub = reason === 'ko_domination' ? '對手勢力推滿 100% 壓垮了你的防線'
-        : reason === 'crown_target' ? '對手率先突破 12,000 分皇冠目標'
+        : reason === 'crown_target' ? '對手率先突破 120,000 分皇冠目標'
         : reason === 'sudden_death_ko' ? '對手在驟死延長賽搶先一擊絕殺'
         : '時間到，對手勢力略勝一籌';
       audio.playDefeat();
@@ -730,7 +730,7 @@ function startAiDuel() {
       if (!engine.running) return;
 
       if (aiState.score >= CROWN_TARGET_SCORE && myTug < 50) {
-        finishLocalMatch(false, '軟糖 AI 率先突破 12,000 分皇冠目標！');
+        finishLocalMatch(false, '軟糖 AI 率先突破 120,000 分皇冠目標！');
         return;
       }
 
