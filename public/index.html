@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=20261230-4" />
+  <link rel="stylesheet" href="/styles.css?v=20261230-5" />
 </head>
 <body>
   <div class="meadow-bg" aria-hidden="true"></div>
@@ -93,6 +93,10 @@
 
         <div class="home-footer-links">
           <button id="btn-open-guide" class="text-pill-btn" type="button">玩法與特效圖鑑</button>
+          <button id="btn-open-ach" class="text-pill-btn ach-pill-btn" type="button">
+            <img src="/assets/ui-trophy.png" alt="" class="pill-mini-icon" />
+            <span>成就徽章 <strong id="ach-count-label">0/12</strong></span>
+          </button>
           <span class="record-pill">個人紀錄 <strong id="best-score-label">0</strong></span>
         </div>
       </section>
@@ -226,6 +230,8 @@
           <!-- Wooden Board Frame -->
           <div id="board-frame" class="board-frame">
             <canvas id="game-canvas" width="560" height="560" aria-label="消消樂遊戲棋盤"></canvas>
+            <!-- Non-blocking Reward & Milestone Callout Ribbon -->
+            <div id="reward-ribbon" class="reward-ribbon hidden" aria-live="polite"></div>
             <!-- First-Move Gentle Guide Pill (auto-hides after first match) -->
             <div id="first-move-tip" class="first-move-tip hidden">
               滑動或點擊相鄰果凍，連成 3 顆直線即可消除
@@ -331,6 +337,11 @@
           </div>
         </div>
 
+        <div id="result-unlocked-wrap" class="result-unlocked-wrap hidden">
+          <div class="result-unlocked-title">本局新解鎖成就</div>
+          <div id="result-unlocked-list" class="result-unlocked-list"></div>
+        </div>
+
         <p id="rematch-note" class="rematch-note hidden"></p>
 
         <div class="result-actions">
@@ -340,10 +351,46 @@
       </div>
     </div>
 
+    <!-- ACHIEVEMENTS SHOWCASE MODAL -->
+    <div id="modal-achievements" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="成就徽章殿堂">
+      <div class="result-card ach-card">
+        <div class="ach-head">
+          <img src="/assets/ui-trophy.png" alt="" class="ach-head-icon" />
+          <div class="ach-head-text">
+            <h2>成就徽章殿堂</h2>
+            <p>解鎖成就立即獲得對局加分與專屬徽章</p>
+          </div>
+          <button id="btn-close-ach" class="mini-close" type="button" aria-label="關閉">X</button>
+        </div>
+
+        <div class="ach-progress-bar">
+          <div class="ach-progress-meta">
+            <span>收集進度</span>
+            <strong id="ach-modal-progress">0 / 12</strong>
+          </div>
+          <div class="meter-track"><div id="ach-modal-fill" class="meter-fill fever-fill"></div></div>
+        </div>
+
+        <div id="ach-grid" class="ach-grid"></div>
+      </div>
+    </div>
+
+    <!-- Bouncy Golden Achievement Unlock Toast -->
+    <div id="achievement-toast" class="ach-toast hidden" role="status" aria-live="polite">
+      <div class="ach-toast-shine" aria-hidden="true"></div>
+      <img id="ach-toast-icon" src="/assets/ui-trophy.png" alt="" class="ach-toast-icon" />
+      <div class="ach-toast-body">
+        <span class="ach-toast-tag">成就解鎖</span>
+        <strong id="ach-toast-title">軟糖風暴</strong>
+        <small id="ach-toast-desc">單次連鎖達成 5 連擊</small>
+      </div>
+      <span id="ach-toast-bonus" class="ach-toast-bonus">+1,500</span>
+    </div>
+
     <!-- Toast Notification -->
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="/js/main.js?v=20261230-4"></script>
+  <script type="module" src="/js/main.js?v=20261230-5"></script>
 </body>
 </html>

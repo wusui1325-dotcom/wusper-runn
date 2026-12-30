@@ -4,13 +4,15 @@
  * First-move gentle guide, ResizeObserver, Mobile PvP Strip Sync, and 60fps loop.
  */
 
-import { RunnAudioEngine } from './audio-engine.js?v=20261230-4';
-import { Match3Engine, TILE_META, renderMiniBoard } from './game-core.js?v=20261230-4';
-import { RunnNetClient } from './net-client.js?v=20261230-4';
+import { RunnAudioEngine } from './audio-engine.js?v=20261230-5';
+import { Match3Engine, TILE_META, renderMiniBoard } from './game-core.js?v=20261230-5';
+import { RunnNetClient } from './net-client.js?v=20261230-5';
+import { AchievementManager } from './achievements.js?v=20261230-5';
 
 const $ = (id) => document.getElementById(id);
 
 const audio = new RunnAudioEngine();
+const achievements = new AchievementManager();
 
 const assets = {
   tiles: TILE_META.map((m) => {
@@ -43,6 +45,12 @@ let oppScore = 0;
 let oppHp = 100;
 let oppName = '對手';
 let toastTimer = null;
+let ribbonTimer = null;
+let targetScore = 0;
+let displayedScore = 0;
+let lastMilestoneScore = 0;
+const achToastQueue = [];
+let achToastBusy = false;
 
 function showToast(msg) {
   const el = $('toast');
@@ -51,6 +59,99 @@ function showToast(msg) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => el.classList.add('hidden'), 2400);
 }
+
+function showRewardRibbon(msg) {
+  const el = $('reward-ribbon');
+  if (!el) return;
+  el.textContent = msg;
+  el.classList.remove('hidden');
+  el.style.animation = 'none';
+  void el.offsetWidth;
+  el.style.animation = '';
+  clearTimeout(ribbonTimer);
+  ribbonTimer = setTimeout(() => el.classList.add('hidden'), 1850);
+}
+
+function popHudElement(id) {
+  const el = $(id);
+  if (!el) return;
+  el.classList.remove('hud-pop');
+  void el.offsetWidth;
+  el.classList.add('hud-pop');
+}
+
+function updateAchievementBadgeCount() {
+  const lbl = $('ach-count-label');
+  if (lbl) lbl.textContent = `${achievements.getUnlockedCount()}/${achievements.getTotalCount()}`;
+}
+
+function renderAchievementsModal() {
+  const list = achievements.getListWithStatus();
+  const unlockedCount = achievements.getUnlockedCount();
+  const total = achievements.getTotalCount();
+  $('ach-modal-progress').textContent = `${unlockedCount} / ${total}`;
+  $('ach-modal-fill').style.width = `${Math.round((unlockedCount / Math.max(1, total)) * 100)}%`;
+
+  const grid = $('ach-grid');
+  grid.innerHTML = '';
+  for (const a of list) {
+    const item = document.createElement('div');
+    item.className = `ach-item${a.unlocked ? ' unlocked' : ''}`;
+    item.innerHTML = `
+      <img src="${a.icon}" alt="" class="ach-item-icon" />
+      <div class="ach-item-info">
+        <div class="ach-item-top">
+          <strong>${a.title}</strong>
+          <span class="ach-bonus-tag">+${a.bonus.toLocaleString()}</span>
+        </div>
+        <span class="ach-item-desc">${a.desc}</span>
+        <span class="ach-item-prog">${a.unlocked ? '已解鎖' : `進度 ${a.cur.toLocaleString()} / ${a.max.toLocaleString()}`}</span>
+      </div>
+    `;
+    grid.appendChild(item);
+  }
+}
+
+function pumpAchievementToast() {
+  if (achToastBusy || achToastQueue.length === 0) return;
+  achToastBusy = true;
+  const ach = achToastQueue.shift();
+  const el = $('achievement-toast');
+  $('ach-toast-icon').src = ach.icon || '/assets/ui-trophy.png';
+  $('ach-toast-title').textContent = ach.title;
+  $('ach-toast-desc').textContent = ach.desc;
+  $('ach-toast-bonus').textContent = `+${ach.bonus.toLocaleString()}`;
+
+  el.classList.remove('hidden');
+  el.style.animation = 'none';
+  void el.offsetWidth;
+  el.style.animation = '';
+
+  audio.playAchievement();
+  if (typeof navigator !== 'undefined' && navigator.vibrate) {
+    try { navigator.vibrate([22, 26, 40]); } catch {}
+  }
+
+  setTimeout(() => {
+    el.classList.add('hidden');
+    achToastBusy = false;
+    setTimeout(pumpAchievementToast, 180);
+  }, 2900);
+}
+
+function handleUnlockedAchievements(newlyUnlocked) {
+  if (!newlyUnlocked || newlyUnlocked.length === 0) return;
+  updateAchievementBadgeCount();
+  for (const ach of newlyUnlocked) {
+    achToastQueue.push(ach);
+    if (engine.running && ach.bonus > 0) {
+      engine.awardBonusPoints(ach.bonus, `成就：${ach.title}`);
+    }
+  }
+  pumpAchievementToast();
+}
+
+updateAchievementBadgeCount();
 
 function formatTime(sec) {
   const s = Math.max(0, Math.ceil(sec));
@@ -100,19 +201,54 @@ function dismissFirstMoveTip() {
 
 // ---- Match-3 Engine Instance ----
 const engine = new Match3Engine($('game-canvas'), assets, audio, {
-  onScore: ({ score, combo, fever, feverActive }) => {
+  onScore: ({ score, earned, combo, fever, feverActive }) => {
     dismissFirstMoveTip();
-    $('hud-score').textContent = score.toLocaleString();
-    $('hud-combo').textContent = `x${combo}`;
+    targetScore = score;
+    if (earned >= 220) popHudElement('hud-score');
+    const comboEl = $('hud-combo');
+    comboEl.textContent = `x${combo}`;
+    comboEl.classList.toggle('combo-hot', combo >= 3);
+    if (combo >= 2) popHudElement('hud-combo');
+
     $('hud-fever-text').textContent = feverActive ? 'FEVER 2X!' : `FEVER ${Math.round(fever)}%`;
     $('hud-fever-fill').style.width = `${Math.min(100, fever)}%`;
     $('board-frame').classList.toggle('fever-glow', !!feverActive);
+
+    const milestones = [3000, 5000, 10000, 15000, 25000, 40000];
+    for (const m of milestones) {
+      if (score >= m && lastMilestoneScore < m) {
+        lastMilestoneScore = m;
+        audio.playMilestone();
+        showRewardRibbon(`突破 ${m.toLocaleString()} 分里程碑！`);
+        engine.triggerCelebrationBurst(18);
+      }
+    }
 
     if ((currentMode === 'solo_timed' || currentMode === 'solo_endless') && score > bestScore) {
       bestScore = score;
       localStorage.setItem(BEST_KEY, String(bestScore));
       $('best-score-label').textContent = bestScore.toLocaleString();
     }
+  },
+  onFeverStart: () => {
+    showRewardRibbon('FEVER 2X 雙倍狂熱開啟！高連消加成中');
+    handleUnlockedAchievements(achievements.recordEvent({ type: 'fever' }));
+  },
+  onMatchEvent: (evt) => {
+    if (evt.isSpecialCombo) {
+      showRewardRibbon('雙特效合體大爆發！');
+    } else if (evt.rainbows > 0) {
+      showRewardRibbon('彩虹星糖全場清盤！');
+    } else if (evt.bombs > 0) {
+      showRewardRibbon('焦糖炸彈 3x3 爆破！');
+    } else if (evt.combo >= 4) {
+      showRewardRibbon(`超級連鎖 x${evt.combo} 連擊！`);
+    } else if (evt.specialsCreated && evt.specialsCreated.includes('rainbow')) {
+      showRewardRibbon('合成彩虹星糖！交換可全場清色');
+    } else if (evt.specialsCreated && evt.specialsCreated.includes('bomb')) {
+      showRewardRibbon('合成焦糖炸彈！');
+    }
+    handleUnlockedAchievements(achievements.recordEvent({ type: 'match', ...evt }));
   },
   onFeverChange: (fever, active) => {
     $('hud-fever-text').textContent = active ? 'FEVER 2X!' : `FEVER ${Math.round(fever)}%`;
@@ -287,8 +423,14 @@ function prepareGameUI(mode) {
   $('btn-restart-solo').classList.toggle('hidden', isPvp);
 
   $('hud-timer-label').textContent = mode === 'solo_endless' ? '時間' : '剩餘';
+  targetScore = 0;
+  displayedScore = 0;
+  lastMilestoneScore = 0;
+  achievements.resetSessionTracking();
   $('hud-score').textContent = '0';
   $('hud-combo').textContent = 'x0';
+  $('hud-combo').classList.remove('combo-hot');
+  $('reward-ribbon')?.classList.add('hidden');
   $('hud-fever-text').textContent = 'FEVER 0%';
   $('hud-fever-fill').style.width = '0%';
   $('hud-my-hp-text').textContent = '100';
@@ -438,8 +580,12 @@ function startAiDuel() {
 function finishLocalMatch(won, subtitle) {
   stopTimers();
   engine.stop();
-  if (won) audio.playVictory();
-  else audio.playDefeat();
+  if (won) {
+    audio.playVictory();
+    handleUnlockedAchievements(achievements.recordEvent({ type: 'pvp_win' }));
+  } else {
+    audio.playDefeat();
+  }
   openResultModal({
     title: won ? '對戰勝利！' : '挑戰惜敗',
     subtitle,
@@ -460,6 +606,21 @@ function openResultModal({ title, subtitle, emblem, myScore, maxCombo, oppScore:
   $('res-max-combo').textContent = `x${maxCombo || 0}`;
   $('res-opp-box').classList.toggle('hidden', !showOpp);
   if (showOpp) $('res-opp-score').textContent = Number(os || 0).toLocaleString();
+  const unlockedWrap = $('result-unlocked-wrap');
+  const unlockedList = $('result-unlocked-list');
+  if (unlockedWrap && unlockedList) {
+    if (achievements.sessionUnlocked.length > 0) {
+      unlockedList.innerHTML = achievements.sessionUnlocked.map((a) => `
+        <span class="result-ach-chip">
+          <img src="${a.icon}" alt="" />
+          <span>${a.title} (+${a.bonus.toLocaleString()})</span>
+        </span>
+      `).join('');
+      unlockedWrap.classList.remove('hidden');
+    } else {
+      unlockedWrap.classList.add('hidden');
+    }
+  }
   $('btn-play-again').textContent = canRematch ? '邀請再戰' : '再來一局';
   $('modal-result').classList.remove('hidden');
 }
@@ -480,6 +641,24 @@ $('btn-enter-pvp').addEventListener('click', () => {
 
 $('btn-back-solo').addEventListener('click', () => showScreen('lobby'));
 $('btn-back-pvp').addEventListener('click', () => showScreen('lobby'));
+
+$('btn-open-ach').addEventListener('click', () => {
+  audio.unlock();
+  audio.playPick(4);
+  renderAchievementsModal();
+  $('modal-achievements').classList.remove('hidden');
+});
+
+$('btn-close-ach').addEventListener('click', () => {
+  audio.playPick(1);
+  $('modal-achievements').classList.add('hidden');
+});
+
+$('modal-achievements').addEventListener('click', (e) => {
+  if (e.target === $('modal-achievements')) {
+    $('modal-achievements').classList.add('hidden');
+  }
+});
 
 $('btn-open-guide').addEventListener('click', () => {
   audio.unlock();
@@ -603,6 +782,12 @@ function loop(now) {
   if (!$('screen-game').classList.contains('hidden')) {
     engine.update(dt, now);
     engine.render(now);
+    if (displayedScore !== targetScore) {
+      const diff = targetScore - displayedScore;
+      const step = Math.max(12, Math.ceil(Math.abs(diff) * Math.min(1, dt * 16)));
+      displayedScore = Math.abs(diff) <= step ? targetScore : displayedScore + Math.sign(diff) * step;
+      $('hud-score').textContent = displayedScore.toLocaleString();
+    }
   }
   requestAnimationFrame(loop);
 }

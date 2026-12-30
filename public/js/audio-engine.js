@@ -582,38 +582,66 @@ export class RunnAudioEngine {
     const rootFreq = this.comboScale[idx];
     const power = Math.min(1.4, 0.82 + (matchSize - 3) * 0.16 + Math.min(combo, 6) * 0.08);
 
-    // Layer 1: Deep physical sub-bass chest thump
-    this._playSubPunch(now, 145 + combo * 4, 42, 0.44 * power, 0.16);
+    // Layer 1: Deep physical sub-bass chest thump + layered taiko punch on combos/big clears
+    this._playSubPunch(now, 155 + combo * 5, 38, 0.52 * power, 0.18);
+    if (combo >= 2 || matchSize >= 4) {
+      this._playTaiko(now + 0.008, Math.min(1.15, 0.58 + combo * 0.11 + (matchSize - 3) * 0.08));
+    }
+
+    // Layer 1b: Crisp organic wood-snap transient for unmistakable tactile hit clarity
+    if (this.pinkNoiseBuffer) {
+      const snap = ctx.createBufferSource();
+      snap.buffer = this.pinkNoiseBuffer;
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'bandpass';
+      bp.frequency.setValueAtTime(1650 + idx * 90, now);
+      bp.Q.value = 2.6;
+      const sg = ctx.createGain();
+      sg.gain.setValueAtTime(0.001, now);
+      sg.gain.linearRampToValueAtTime(0.32 * power, now + 0.004);
+      sg.gain.exponentialRampToValueAtTime(0.0001, now + 0.048);
+      const sp = this._makePanner(pan);
+      snap.connect(bp);
+      bp.connect(sg);
+      sg.connect(sp);
+      sp.connect(this.punchBus);
+      snap.start(now, Math.random() * 0.6, 0.06);
+    }
 
     // Layer 2: Warm wooden marimba root + harmony third/fifth on combos
-    this._playWoodMarimba(rootFreq, now, 0.36 * power, pan, 0.38);
+    this._playWoodMarimba(rootFreq, now, 0.40 * power, pan, 0.40);
     if (combo >= 2 || matchSize >= 4) {
       const fifth = rootFreq * 1.498;
-      this._playWoodMarimba(fifth, now + 0.032, 0.24 * power, pan * 0.5 + 0.18, 0.45);
+      this._playWoodMarimba(fifth, now + 0.028, 0.28 * power, pan * 0.5 + 0.18, 0.48);
+    }
+    if (combo >= 4) {
+      this._playWoodMarimba(rootFreq * 2, now + 0.052, 0.24 * power, -pan * 0.4, 0.58);
     }
 
     // Layer 3: Staggered juicy jelly formant pops (proportional to matchSize)
-    const popCount = Math.min(4, matchSize);
+    const popCount = Math.min(5, matchSize);
     for (let i = 0; i < popCount; i++) {
       this._playJellyPop(
-        now + i * 0.028,
-        250 + idx * 24 + i * 38,
-        pan + (i - 1.5) * 0.12,
-        0.22
+        now + i * 0.024,
+        255 + idx * 24 + i * 42,
+        pan + (i - 1.5) * 0.14,
+        0.25
       );
     }
 
     // Layer 4: Stereo FM crystalline bell shimmer into warm studio reverb
-    this._playFmBell(rootFreq * 2, now + 0.012, 0.095 * power, -0.25 + pan * 0.4, 0.65);
+    this._playFmBell(rootFreq * 2, now + 0.010, 0.11 * power, -0.28 + pan * 0.4, 0.72);
     if (combo >= 3) {
-      this._playFmBell(rootFreq * 2.5, now + 0.055, 0.085 * power, 0.25 + pan * 0.4, 0.82);
+      this._playFmBell(rootFreq * 2.5, now + 0.048, 0.10 * power, 0.28 + pan * 0.4, 0.90);
     }
 
-    // Layer 5: Escalating concert harp flourish on Combo 3+ or 4+ matches
-    if (combo >= 3 || matchSize >= 4) {
-      const chord = [rootFreq, rootFreq * 1.25, rootFreq * 1.5, rootFreq * 1.875];
+    // Layer 5: Escalating concert harp flourish on Combo 2+ or 4+ matches
+    if (combo >= 2 || matchSize >= 4) {
+      const chord = combo >= 4
+        ? [rootFreq, rootFreq * 1.25, rootFreq * 1.5, rootFreq * 1.875, rootFreq * 2.25]
+        : [rootFreq, rootFreq * 1.25, rootFreq * 1.5, rootFreq * 1.875];
       chord.forEach((f, i) => {
-        this._playHarpPluck(f, now + 0.025 + i * 0.032, 0.13, pan + (i - 1.5) * 0.22);
+        this._playHarpPluck(f, now + 0.022 + i * 0.028, 0.15, pan + (i - 1.5) * 0.22);
       });
     }
   }
@@ -739,6 +767,57 @@ export class RunnAudioEngine {
       this._playWoodMarimba(n.f, now + n.t, 0.32, (i - 2.5) * 0.15, 0.5);
       this._playHarpPluck(n.f, now + n.t + 0.01, 0.18, -(i - 2.5) * 0.15);
       this._playFmBell(n.f * 2, now + n.t + 0.02, 0.08, 0, 1.1);
+    });
+  }
+
+  playFeverStart() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this._playTaiko(now, 1.15);
+    this._playTaiko(now + 0.11, 0.92);
+    const sweep = [349.23, 440.0, 523.25, 659.25, 739.99, 880.0, 1046.5, 1318.51];
+    sweep.forEach((f, i) => {
+      const t = now + 0.02 + i * 0.034;
+      const p = -0.6 + (i / (sweep.length - 1)) * 1.2;
+      this._playHarpPluck(f, t, 0.19, p);
+      this._playWoodMarimba(f, t + 0.01, 0.22, -p * 0.5, 0.55);
+      this._playFmBell(f * 2, t + 0.018, 0.095, p * 0.7, 1.15);
+    });
+  }
+
+  playMilestone() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this._playSubPunch(now, 140, 48, 0.36, 0.12);
+    const notes = [523.25, 659.25, 783.99, 1046.5];
+    notes.forEach((f, i) => {
+      this._playWoodMarimba(f, now + i * 0.042, 0.26, (i - 1.5) * 0.2, 0.45);
+      this._playFmBell(f * 2, now + 0.015 + i * 0.042, 0.09, -(i - 1.5) * 0.2, 0.85);
+    });
+  }
+
+  playAchievement() {
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    // Warm resonant downbeat + celebratory storybook Fmaj9 medal fanfare
+    this._playTaiko(now, 0.88);
+    this._playSubPunch(now + 0.18, 130, 44, 0.42, 0.16);
+    const notes = [
+      { f: 349.23, t: 0.00, v: 0.30 },
+      { f: 440.00, t: 0.06, v: 0.32 },
+      { f: 523.25, t: 0.12, v: 0.34 },
+      { f: 659.25, t: 0.19, v: 0.36 },
+      { f: 783.99, t: 0.27, v: 0.38 },
+      { f: 1046.50, t: 0.36, v: 0.42 }
+    ];
+    notes.forEach((n, i) => {
+      const p = -0.45 + (i / (notes.length - 1)) * 0.9;
+      this._playWoodMarimba(n.f, now + n.t, n.v, p, 0.58);
+      this._playHarpPluck(n.f, now + n.t + 0.012, 0.20, -p * 0.7);
+      this._playFmBell(n.f * 2, now + n.t + 0.02, 0.10, p * 0.5, 1.25);
     });
   }
 

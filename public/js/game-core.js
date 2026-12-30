@@ -75,8 +75,12 @@ export class Match3Engine {
     this.shakeX = 0;
     this.shakeY = 0;
     this.shakeMag = 0;
+    this.boardScale = 1;
+    this.vBoardScale = 0;
     this.flashAlpha = 0;
     this.flashColor = '#FFF3C4';
+    this.boardScale = 1;
+    this.vBoardScale = 0;
     this.particles = [];
     this.rings = [];
     this.beams = [];
@@ -477,7 +481,14 @@ export class Match3Engine {
       this._addJuice(ar, ac, 12, 50, '#FFE8A3', 'STAR CROSS!');
     }
 
-    this._beginClearAnimation(toClear, [], ar, ac, true);
+    const specMeta = {
+      bombs: (a.special === 'bomb' ? 1 : 0) + (b.special === 'bomb' ? 1 : 0),
+      rainbows: (a.special === 'rainbow' ? 1 : 0) + (b.special === 'rainbow' ? 1 : 0),
+      lines: ((a.special === 'lineH' || a.special === 'lineV') ? 1 : 0) + ((b.special === 'lineH' || b.special === 'lineV') ? 1 : 0),
+      isDualSpecial: a.special !== 'none' && b.special !== 'none'
+    };
+    this._applyRadialRecoil(ar, ac, 1.35);
+    this._beginClearAnimation(toClear, [], ar, ac, true, specMeta);
   }
 
   _findMatchGroups() {
@@ -620,6 +631,9 @@ export class Match3Engine {
     const expanded = new Set(toClear);
     const processedSpecials = new Set();
     let queue = Array.from(toClear);
+    let bombsTriggered = 0;
+    let rainbowsTriggered = 0;
+    let linesTriggered = 0;
 
     while (queue.length > 0) {
       const k = queue.shift();
@@ -639,19 +653,23 @@ export class Match3Engine {
       };
 
       if (tile.special === 'lineH') {
+        linesTriggered++;
         this._spawnBeam('h', r, TILE_META[tile.type]?.light || '#FFE28A');
         this.audio.playLineBlast(c);
         for (let cc = 0; cc < GRID_SIZE; cc++) addNext(r, cc);
       } else if (tile.special === 'lineV') {
+        linesTriggered++;
         this._spawnBeam('v', c, TILE_META[tile.type]?.light || '#FFE28A');
         this.audio.playLineBlast(c);
         for (let rr = 0; rr < GRID_SIZE; rr++) addNext(rr, c);
       } else if (tile.special === 'bomb') {
+        bombsTriggered++;
         this.audio.playBomb(c);
         for (let dr = -1; dr <= 1; dr++) {
           for (let dc = -1; dc <= 1; dc++) addNext(r + dr, c + dc);
         }
       } else if (tile.special === 'rainbow') {
+        rainbowsTriggered++;
         this.audio.playRainbow();
         const randType = this._randomActiveType();
         for (let rr = 0; rr < GRID_SIZE; rr++) {
@@ -680,37 +698,51 @@ export class Match3Engine {
 
     this.audio.playMatch(this.combo, totalMatched, avgC);
 
-    const shake = Math.min(14, (totalMatched - 2) * 1.9 + (this.combo - 1) * 2.6);
-    const hitstop = (totalMatched >= 4 || this.combo >= 2) ? Math.min(68, 28 + this.combo * 10) : 0;
+    const specialBoost = (bombsTriggered + rainbowsTriggered + linesTriggered) * 2.8;
+    const shake = Math.min(19, (totalMatched - 2) * 2.3 + (this.combo - 1) * 3.1 + specialBoost);
+    const hitstop = (totalMatched >= 4 || this.combo >= 2 || specialBoost > 0)
+      ? Math.min(92, 34 + this.combo * 12 + specialBoost * 4)
+      : 16;
     let shout = '';
-    if (this.combo >= 5) shout = `UNSTOPPABLE x${this.combo}!`;
+    if (this.combo >= 6) shout = `LEGENDARY x${this.combo}!`;
+    else if (this.combo === 5) shout = `UNSTOPPABLE x5!`;
     else if (this.combo === 4) shout = `MEGA x4!`;
     else if (this.combo === 3) shout = `SUPER x3!`;
     else if (this.combo === 2) shout = `COMBO x2!`;
     else if (totalMatched >= 5) shout = 'BRILLIANT!';
     else if (totalMatched === 4) shout = 'SWEET!';
 
+    this._applyRadialRecoil(avgR, avgC, Math.min(1.5, 0.55 + this.combo * 0.18 + specialBoost * 0.12));
     this._addJuice(avgR, avgC, shake, hitstop, '#FFF5CC', shout);
-    this._beginClearAnimation(expanded, specialsToSpawn, avgR, avgC, false);
+    this._beginClearAnimation(expanded, specialsToSpawn, avgR, avgC, false, {
+      bombs: bombsTriggered,
+      rainbows: rainbowsTriggered,
+      lines: linesTriggered,
+      isDualSpecial: false
+    });
   }
 
-  _beginClearAnimation(cellKeys, specialsToSpawn, centerR, centerC, isSpecialCombo) {
+  _beginClearAnimation(cellKeys, specialsToSpawn, centerR, centerC, isSpecialCombo, specMeta = {}) {
     const count = cellKeys.size;
     const feverMult = this.feverActive ? 2 : 1;
-    const basePts = count * 45 + Math.max(0, count - 3) * 35;
-    const earned = Math.round(basePts * (1 + (this.combo - 1) * 0.45) * feverMult);
+    const basePts = count * 48 + Math.max(0, count - 3) * 40;
+    const earned = Math.round(basePts * (1 + (this.combo - 1) * 0.48) * feverMult);
     this.score += earned;
 
+    let feverJustStarted = false;
     if (!this.feverActive) {
       this.fever = Math.min(100, this.fever + count * 5.2 + (this.combo - 1) * 12);
       if (this.fever >= 100) {
         this.feverActive = true;
+        feverJustStarted = true;
         this.feverEndAt = performance.now() + this.feverDurationMs;
-        this._spawnFloater(GRID_SIZE / 2 - 0.5, GRID_SIZE / 2 - 0.5, 'FEVER 2X!', '#E07A16', 1.32);
+        this.audio.playFeverStart?.();
+        this.triggerCelebrationBurst(18);
+        this._spawnFloater(GRID_SIZE / 2 - 0.5, GRID_SIZE / 2 - 0.5, 'FEVER 2X!', '#E07A16', 1.38);
       }
     }
 
-    this._spawnFloater(centerR, centerC, `+${earned}`, '#5C3422', count >= 5 ? 1.15 : 0.95);
+    this._spawnFloater(centerR, centerC, `+${earned}`, count >= 5 || this.combo >= 3 ? '#C84B1C' : '#5C3422', count >= 5 ? 1.22 : 1.0);
 
     if ((this.mode === 'pvp' || this.mode === 'ai_pvp') && (this.combo >= 2 || count >= 4 || isSpecialCombo)) {
       const power = Math.min(5, Math.max(1, Math.floor((count - 2) / 2) + (this.combo - 1)));
@@ -719,7 +751,30 @@ export class Match3Engine {
       this.hooks.onAttackSend?.({ power, label });
     }
 
-    this.hooks.onScore?.({ score: this.score, combo: this.combo, maxCombo: this.maxCombo, fever: this.fever, feverActive: this.feverActive });
+    this.hooks.onScore?.({
+      score: this.score,
+      earned,
+      combo: this.combo,
+      maxCombo: this.maxCombo,
+      fever: this.fever,
+      feverActive: this.feverActive
+    });
+
+    if (feverJustStarted) {
+      this.hooks.onFeverStart?.();
+    }
+
+    this.hooks.onMatchEvent?.({
+      count,
+      earned,
+      combo: this.combo,
+      score: this.score,
+      bombs: specMeta.bombs || 0,
+      rainbows: specMeta.rainbows || 0,
+      lines: specMeta.lines || 0,
+      isSpecialCombo: !!(specMeta.isDualSpecial || (isSpecialCombo && (specMeta.bombs || specMeta.lines || specMeta.rainbows >= 2))),
+      specialsCreated: specialsToSpawn.map((s) => s.special)
+    });
 
     const cells = [];
     for (const k of cellKeys) {
@@ -728,8 +783,11 @@ export class Match3Engine {
       if (!t) continue;
       cells.push({ r, c, tile: t });
       const meta = TILE_META[t.type] || TILE_META[0];
-      this._spawnParticles(r, c, meta.color, count >= 5 ? 9 : 6);
-      this._spawnRing(r, c, meta.light, count >= 4 ? 1.25 : 0.92);
+      this._spawnParticles(r, c, meta.color, count >= 5 || this.combo >= 3 ? 12 : 8);
+      this._spawnRing(r, c, meta.light, count >= 4 || this.combo >= 2 ? 1.38 : 1.0);
+      if (count >= 5 || this.combo >= 3) {
+        this._spawnRing(r, c, '#FFF3B0', 1.68);
+      }
     }
 
     this.clearAnim = { cells, specialsToSpawn, t: 0, dur: 0.19 };
@@ -920,17 +978,83 @@ export class Match3Engine {
     }
   }
 
+  _applyRadialRecoil(centerR, centerC, strength = 0.8) {
+    for (let r = 0; r < GRID_SIZE; r++) {
+      for (let c = 0; c < GRID_SIZE; c++) {
+        const t = this.grid[r][c];
+        if (!t || t.falling) continue;
+        const dr = r - centerR;
+        const dc = c - centerC;
+        const dist = Math.hypot(dr, dc);
+        if (dist > 0.2 && dist <= 2.6) {
+          const falloff = (1 - dist / 2.7) * strength;
+          t.vScaleX += falloff * 3.8;
+          t.vScaleY -= falloff * 3.2;
+          t.vRot += (dc >= 0 ? 1 : -1) * falloff * 1.9;
+        }
+      }
+    }
+  }
+
+  triggerCelebrationBurst(count = 24) {
+    const colors = ['#F5A623', '#FFE08A', '#E84A5F', '#6DBE45', '#3898E8', '#FFF6D6'];
+    const scaleFactor = this.viewSize / 560;
+    for (let i = 0; i < count; i++) {
+      const cx = this.boardOriginX + (0.15 + Math.random() * 0.7) * (this.viewSize - this.boardOriginX * 2);
+      const cy = this.boardOriginY + (0.18 + Math.random() * 0.35) * (this.viewSize - this.boardOriginY * 2);
+      const ang = -Math.PI / 2 + (Math.random() - 0.5) * 2.4;
+      const spd = (140 + Math.random() * 240) * scaleFactor;
+      this.particles.push({
+        x: cx,
+        y: cy,
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - 70 * scaleFactor,
+        size: (6 + Math.random() * 5) * scaleFactor,
+        color: colors[i % colors.length],
+        sparkle: i % 2 === 0,
+        life: 0,
+        maxLife: 0.55 + Math.random() * 0.42
+      });
+    }
+  }
+
+  awardBonusPoints(points, label = '成就獎勵') {
+    if (!points) return;
+    this.score += points;
+    this.vBoardScale += 0.28;
+    this.triggerCelebrationBurst(26);
+    this._spawnFloater(GRID_SIZE / 2 - 1.1, GRID_SIZE / 2 - 0.5, `+${points.toLocaleString()} ${label}`, '#C8640A', 1.24);
+    this.hooks.onScore?.({
+      score: this.score,
+      earned: points,
+      combo: this.combo,
+      maxCombo: this.maxCombo,
+      fever: this.fever,
+      feverActive: this.feverActive
+    });
+  }
+
   _addJuice(r, c, shake, hitstopMs, flashColor, shoutText) {
     this.shakeMag = Math.max(this.shakeMag, shake);
+    // Elastic camera punch zoom proportional to impact strength
+    this.vBoardScale += Math.min(0.42, 0.08 + shake * 0.022);
     if (hitstopMs > 0) {
       this.hitstopUntil = Math.max(this.hitstopUntil, performance.now() + hitstopMs);
     }
-    if (shake >= 7) {
+    if (shake >= 5) {
       this.flashColor = flashColor;
-      this.flashAlpha = Math.min(0.32, shake * 0.022);
+      this.flashAlpha = Math.min(0.38, shake * 0.024);
     }
     if (shoutText) {
-      this._spawnFloater(Math.max(1.2, r - 0.5), c, shoutText, '#D94826', 1.22);
+      this._spawnFloater(Math.max(1.2, r - 0.5), c, shoutText, '#D94826', 1.28);
+    }
+    // Subtle mobile haptic thump
+    if (typeof navigator !== 'undefined' && navigator.vibrate) {
+      try {
+        if (shake >= 12) navigator.vibrate([18, 22, 28]);
+        else if (shake >= 7) navigator.vibrate([16, 18, 16]);
+        else navigator.vibrate(12);
+      } catch {}
     }
   }
 
@@ -1050,6 +1174,11 @@ export class Match3Engine {
     } else {
       this.flashAlpha = 0;
     }
+
+    // Spring-back board zoom punch
+    const bsAcc = (1 - this.boardScale) * 280 - this.vBoardScale * 18;
+    this.vBoardScale += bsAcc * clampedDt;
+    this.boardScale = Math.max(0.96, Math.min(1.06, this.boardScale + this.vBoardScale * clampedDt));
 
     if (this.swapAnim) {
       const s = this.swapAnim;
@@ -1212,7 +1341,13 @@ export class Match3Engine {
     ctx.clearRect(0, 0, S, S);
 
     ctx.save();
-    ctx.translate(this.shakeX, this.shakeY);
+    if (Math.abs(this.boardScale - 1) > 0.0005) {
+      ctx.translate(S * 0.5 + this.shakeX, S * 0.5 + this.shakeY);
+      ctx.scale(this.boardScale, this.boardScale);
+      ctx.translate(-S * 0.5, -S * 0.5);
+    } else {
+      ctx.translate(this.shakeX, this.shakeY);
+    }
 
     const cs = this.cellSize;
     const radius = Math.max(7, Math.round(cs * 0.19));
