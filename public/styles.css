@@ -1551,3 +1551,167 @@ html, body {
     grid-template-columns: 1fr;
   }
 }
+
+/* ================================================================
+   PVP MOMENTUM TUG-OF-WAR & PARRY COUNTER UI (v20261230-6)
+   ================================================================ */
+.pvp-tug-wrap {
+  width: 100%;
+  background: var(--cream);
+  border: 3px solid var(--ink);
+  border-radius: 18px;
+  padding: 6px 10px 8px;
+  box-shadow: 0 4px 0 rgba(92, 52, 34, 0.16);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pvp-tug-wrap.overdrive {
+  background: linear-gradient(180deg, #FFF7DB 0%, #FFE4A3 100%);
+  border-color: #C84B1C;
+}
+
+.pvp-tug-wrap.sudden-death {
+  background: linear-gradient(180deg, #FFE8E5 0%, #FFD0C7 100%);
+  border-color: #B91C1C;
+}
+
+.tug-labels {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 800;
+}
+
+.tug-side-me { color: var(--berry-dark, #C03549); }
+.tug-side-opp { color: #2568A8; }
+
+.tug-phase-badge {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--ink-soft);
+  background: rgba(255, 255, 255, 0.78);
+  border: 1.5px solid rgba(92, 52, 34, 0.25);
+  border-radius: 999px;
+  padding: 1px 8px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.pvp-tug-wrap.overdrive .tug-phase-badge {
+  color: #B45309;
+  border-color: #D97706;
+  background: #FFFDF5;
+}
+
+.pvp-tug-wrap.sudden-death .tug-phase-badge {
+  color: #B91C1C;
+  border-color: #DC2626;
+  background: #FFFDF5;
+}
+
+.tug-track {
+  position: relative;
+  height: 14px;
+  border-radius: 999px;
+  border: 2.5px solid var(--ink);
+  background: linear-gradient(90deg, #62B2F5 0%, #3898E8 100%);
+  overflow: visible;
+}
+
+.tug-my-fill {
+  height: 100%;
+  border-radius: 999px 0 0 999px;
+  background: linear-gradient(90deg, #F47082 0%, #E84A5F 100%);
+  transition: width 0.24s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+
+.tug-crown-pin {
+  position: absolute;
+  top: 50%;
+  transform: translate(-50%, -50%);
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: #FFFDF8;
+  border: 2.5px solid var(--ink);
+  box-shadow: 0 3px 0 var(--ink);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: left 0.24s cubic-bezier(0.34, 1.56, 0.64, 1);
+  z-index: 3;
+}
+
+.tug-crown-pin img {
+  width: 20px;
+  height: 20px;
+  object-fit: contain;
+}
+
+/* 2.2s Incoming Honey Jam Parry Alert */
+.parry-alert-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  background: #FFF2D6;
+  border: 2px solid #D97706;
+  border-radius: 11px;
+  padding: 4px 8px;
+  animation: parryPulse 0.48s ease-in-out infinite alternate;
+}
+
+@keyframes parryPulse {
+  from { background: #FFF2D6; }
+  to   { background: #FFE0A3; }
+}
+
+.parry-alert-bar span {
+  font-size: 11.5px;
+  font-weight: 900;
+  color: #9A3412;
+  text-align: center;
+}
+
+.parry-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(92, 52, 34, 0.16);
+  overflow: hidden;
+}
+
+.parry-fill {
+  height: 100%;
+  width: 100%;
+  background: linear-gradient(90deg, #F59E0B, #DC2626);
+  border-radius: 999px;
+}
+
+.mob-target-note {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: var(--ink-soft);
+  margin-top: 2px;
+}
+
+.opp-goal-box {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #FFF8E6;
+  border: 2px dashed rgba(92, 52, 34, 0.35);
+  border-radius: 12px;
+  padding: 5px 10px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--ink-soft);
+  margin-bottom: 10px;
+}
+
+.opp-goal-box strong {
+  color: #B45309;
+}

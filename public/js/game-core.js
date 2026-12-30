@@ -744,11 +744,23 @@ export class Match3Engine {
 
     this._spawnFloater(centerR, centerC, `+${earned}`, count >= 5 || this.combo >= 3 ? '#C84B1C' : '#5C3422', count >= 5 ? 1.22 : 1.0);
 
-    if ((this.mode === 'pvp' || this.mode === 'ai_pvp') && (this.combo >= 2 || count >= 4 || isSpecialCombo)) {
-      const power = Math.min(5, Math.max(1, Math.floor((count - 2) / 2) + (this.combo - 1)));
-      const label = this.combo >= 3 ? `COMBO x${this.combo}` : (isSpecialCombo ? 'SUPER BLAST' : `${count}連消`);
-      this.audio.playAttackSend();
-      this.hooks.onAttackSend?.({ power, label });
+    if (this.mode === 'pvp' || this.mode === 'ai_pvp') {
+      const feverPushBonus = this.feverActive ? 1.25 : 1.0;
+      const rawPush = (2.1 + Math.max(0, count - 3) * 1.45 + (this.combo - 1) * 2.4 + (isSpecialCombo ? 4.2 : 0)) * feverPushBonus;
+      const amount = Math.min(16, Math.round(rawPush * 10) / 10);
+      this.hooks.onMomentumPush?.({
+        amount,
+        combo: this.combo,
+        count,
+        isSpecialCombo
+      });
+
+      if (this.combo >= 2 || count >= 4 || isSpecialCombo) {
+        const power = Math.min(5, Math.max(1, Math.floor((count - 2) / 2) + (this.combo - 1)));
+        const label = this.combo >= 3 ? `COMBO x${this.combo}` : (isSpecialCombo ? 'SUPER BLAST' : `${count}連消`);
+        this.audio.playAttackSend();
+        this.hooks.onAttackSend?.({ power, label, combo: this.combo, count, isSpecialCombo });
+      }
     }
 
     this.hooks.onScore?.({
@@ -876,9 +888,7 @@ export class Match3Engine {
       this._spawnParticles(t.r, t.c, '#F5A623', 7);
     }
 
-    const dmg = Math.min(18, power * 3 + 2);
-    this.hp = Math.max(0, this.hp - dmg);
-    this._spawnFloater(GRID_SIZE / 2 - 0.5, 1.2, `蜂蜜干擾 x${jamCount}!`, '#B85412', 1.08);
+    this._spawnFloater(GRID_SIZE / 2 - 0.5, 1.2, `蜂蜜干擾 x${jamCount}!`, '#B85412', 1.12);
     this._emitSync();
   }
 

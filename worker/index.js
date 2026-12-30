@@ -32,7 +32,7 @@ export default {
       return Response.json({
         ok: true,
         service: 'wusper-runn',
-        version: '20261230-5',
+        version: '20261230-6',
         ts: Date.now()
       }, { headers: { 'Cache-Control': 'no-store' } });
     }
@@ -228,6 +228,10 @@ export class RunnMatchmaker {
   }
 }
 
+const CROWN_TARGET_SCORE = 12000;
+const OVERDRIVE_REMAINING_MS = 20000;
+const SUDDEN_DEATH_MS = 15000;
+
 export class RunnRoom {
   constructor(state, env) {
     this.state = state;
@@ -237,7 +241,11 @@ export class RunnRoom {
     this.matchSeed = 0;
     this.startAt = 0;
     this.durationMs = 90000;
+    this.tug = 50; // 0..100 (100 = slot 0 KO win, 0 = slot 1 KO win)
+    this.overdrive = false;
+    this.suddenDeath = false;
     this.endTimer = null;
+    this.overdriveTimer = null;
   }
 
   async fetch(request) {
@@ -261,7 +269,6 @@ export class RunnRoom {
       name,
       score: 0,
       maxCombo: 0,
-      hp: 100,
       jamCount: 0,
       board: [],
       rematch: false
@@ -312,7 +319,6 @@ export class RunnRoom {
     if (msg.type === 'state_sync' && this.phase === 'playing') {
       me.score = Math.max(0, Math.min(9999999, Number(msg.score) || 0));
       me.maxCombo = Math.max(me.maxCombo, Math.min(99, Number(msg.combo) || 0));
-      me.hp = Math.max(0, Math.min(100, Number(msg.hp ?? me.hp)));
       me.jamCount = Math.max(0, Math.min(64, Number(msg.jamCount) || 0));
       if (Array.isArray(msg.board) && msg.board.length <= 64) {
         me.board = msg.board;
@@ -324,21 +330,63 @@ export class RunnRoom {
           type: 'opponent_sync',
           score: me.score,
           combo: Number(msg.combo) || 0,
-          hp: me.hp,
           jamCount: me.jamCount,
           board: me.board
         });
       }
-      if (me.hp <= 0 && opp) this.finishMatch(opp.slot, 'ko');
+
+      // Victory Path 2: Crown Target Score (12,000+) while holding >= 50% tug momentum
+      const myTug = slot === 0 ? this.tug : (100 - this.tug);
+      if (me.score >= CROWN_TARGET_SCORE && myTug >= 50) {
+        this.finishMatch(slot, 'crown_target');
+      }
+      return;
+    }
+
+    if (msg.type === 'push_momentum' && this.phase === 'playing') {
+      const rawAmt = Math.max(0.5, Math.min(18, Number(msg.amount) || 2));
+      const combo = Math.max(1, Math.min(99, Number(msg.combo) || 1));
+      const isCounter = !!msg.isCounter;
+      const mult = this.suddenDeath ? 1.8 : (this.overdrive ? 1.6 : 1.0);
+      const delta = rawAmt * mult;
+
+      this.tug = Math.max(0, Math.min(100, this.tug + (slot === 0 ? delta : -delta)));
+      this.broadcast({
+        type: 'tug_update',
+        tug: Math.round(this.tug * 10) / 10,
+        overdrive: this.overdrive,
+        suddenDeath: this.suddenDeath,
+        lastPushSlot: slot,
+        isCounter
+      });
+
+      // Victory Path 1: 100% Full Domination KO
+      if (this.tug >= 100) {
+        this.finishMatch(0, 'ko_domination');
+        return;
+      }
+      if (this.tug <= 0) {
+        this.finishMatch(1, 'ko_domination');
+        return;
+      }
+
+      // Sudden Death instant kill: first to combo 3+ or reach 65% tug wins immediately!
+      if (this.suddenDeath) {
+        const myTug = slot === 0 ? this.tug : (100 - this.tug);
+        if (combo >= 3 || myTug >= 65) {
+          this.finishMatch(slot, 'sudden_death_ko');
+        }
+      }
       return;
     }
 
     if (msg.type === 'send_attack' && this.phase === 'playing') {
       const power = Math.max(1, Math.min(6, Number(msg.power) || 1));
       const label = String(msg.label || 'COMBO').slice(0, 24);
+      const isCounter = !!msg.isCounter;
       const opp = this.getOpponent(slot);
       if (opp) {
-        this.send(opp.ws, { type: 'incoming_attack', power, label, from: me.name });
+        this.send(opp.ws, { type: 'incoming_attack', power, label, from: me.name, isCounter });
       }
       return;
     }
@@ -355,32 +403,75 @@ export class RunnRoom {
   }
 
   startCountdown() {
+    this.clearTimers();
     this.phase = 'countdown';
+    this.tug = 50;
+    this.overdrive = false;
+    this.suddenDeath = false;
     this.matchSeed = Math.floor(Math.random() * 2147483647);
     for (const p of this.players.values()) {
-      p.score = 0; p.maxCombo = 0; p.hp = 100; p.jamCount = 0; p.board = []; p.rematch = false;
+      p.score = 0; p.maxCombo = 0; p.jamCount = 0; p.board = []; p.rematch = false;
     }
 
     const roster = [this.players.get(0), this.players.get(1)]
       .filter(Boolean)
       .map((p) => ({ slot: p.slot, name: p.name }));
 
-    this.broadcast({ type: 'match_countdown', seed: this.matchSeed, durationMs: this.durationMs, players: roster });
+    this.broadcast({
+      type: 'match_countdown',
+      seed: this.matchSeed,
+      durationMs: this.durationMs,
+      crownTarget: CROWN_TARGET_SCORE,
+      players: roster
+    });
 
     setTimeout(() => {
       if (this.players.size < 2 || this.phase !== 'countdown') return;
       this.phase = 'playing';
       this.startAt = Date.now();
-      this.broadcast({ type: 'match_start', seed: this.matchSeed, startAt: this.startAt, durationMs: this.durationMs });
+      this.broadcast({
+        type: 'match_start',
+        seed: this.matchSeed,
+        startAt: this.startAt,
+        durationMs: this.durationMs,
+        crownTarget: CROWN_TARGET_SCORE
+      });
+      this.broadcast({
+        type: 'tug_update',
+        tug: 50,
+        overdrive: false,
+        suddenDeath: false
+      });
 
-      if (this.endTimer) clearTimeout(this.endTimer);
+      this.overdriveTimer = setTimeout(() => {
+        if (this.phase !== 'playing') return;
+        this.overdrive = true;
+        this.broadcast({ type: 'overdrive_start' });
+        this.broadcast({ type: 'tug_update', tug: Math.round(this.tug * 10) / 10, overdrive: true, suddenDeath: false });
+      }, Math.max(5000, this.durationMs - OVERDRIVE_REMAINING_MS));
+
       this.endTimer = setTimeout(() => {
-        if (this.phase === 'playing') this.finishByScore();
-      }, this.durationMs + 500);
+        if (this.phase === 'playing') this.onRegulationTimeUp();
+      }, this.durationMs + 400);
     }, 3000);
   }
 
-  finishByScore() {
+  onRegulationTimeUp() {
+    // If tug is deadlocked within 48..52%, launch 15s Sudden Death!
+    if (!this.suddenDeath && Math.abs(this.tug - 50) <= 2) {
+      this.suddenDeath = true;
+      this.overdrive = true;
+      this.broadcast({ type: 'sudden_death_start', durationMs: SUDDEN_DEATH_MS });
+      this.broadcast({ type: 'tug_update', tug: Math.round(this.tug * 10) / 10, overdrive: true, suddenDeath: true });
+      this.endTimer = setTimeout(() => {
+        if (this.phase === 'playing') this.finishByDomination();
+      }, SUDDEN_DEATH_MS + 400);
+      return;
+    }
+    this.finishByDomination();
+  }
+
+  finishByDomination() {
     const p0 = this.players.get(0);
     const p1 = this.players.get(1);
     if (!p0 && !p1) return this.resetRoom();
@@ -388,26 +479,38 @@ export class RunnRoom {
     if (p1 && !p0) return this.finishMatch(1, 'opponent_left');
 
     let winnerSlot = -1;
-    if (p0.score > p1.score) winnerSlot = 0;
+    if (this.tug > 50.2) winnerSlot = 0;
+    else if (this.tug < 49.8) winnerSlot = 1;
+    else if (p0.score > p1.score) winnerSlot = 0;
     else if (p1.score > p0.score) winnerSlot = 1;
-    else if (p0.hp > p1.hp) winnerSlot = 0;
-    else if (p1.hp > p0.hp) winnerSlot = 1;
-    this.finishMatch(winnerSlot, 'time_up');
+    this.finishMatch(winnerSlot, 'time_up_domination');
   }
 
   finishMatch(winnerSlot, reason) {
     if (this.phase === 'finished') return;
     this.phase = 'finished';
-    if (this.endTimer) { clearTimeout(this.endTimer); this.endTimer = null; }
+    this.clearTimers();
     const summary = Array.from(this.players.values()).map((p) => ({
-      slot: p.slot, name: p.name, score: p.score, maxCombo: p.maxCombo, hp: p.hp
+      slot: p.slot,
+      name: p.name,
+      score: p.score,
+      maxCombo: p.maxCombo,
+      tug: Math.round((p.slot === 0 ? this.tug : 100 - this.tug))
     }));
-    this.broadcast({ type: 'match_end', winnerSlot, reason, summary });
+    this.broadcast({ type: 'match_end', winnerSlot, reason, tug: Math.round(this.tug), summary });
+  }
+
+  clearTimers() {
+    if (this.endTimer) { clearTimeout(this.endTimer); this.endTimer = null; }
+    if (this.overdriveTimer) { clearTimeout(this.overdriveTimer); this.overdriveTimer = null; }
   }
 
   resetRoom() {
     this.phase = 'waiting';
-    if (this.endTimer) { clearTimeout(this.endTimer); this.endTimer = null; }
+    this.tug = 50;
+    this.overdrive = false;
+    this.suddenDeath = false;
+    this.clearTimers();
   }
 
   getOpponent(slot) { return this.players.get(slot === 0 ? 1 : 0) || null; }
@@ -420,7 +523,7 @@ export class RunnRoom {
 
   broadcastRoomState() {
     const players = Array.from(this.players.values()).map((p) => ({
-      slot: p.slot, name: p.name, score: p.score, hp: p.hp
+      slot: p.slot, name: p.name, score: p.score
     }));
     this.broadcast({ type: 'room_state', phase: this.phase, players });
   }

@@ -4,10 +4,10 @@
  * First-move gentle guide, ResizeObserver, Mobile PvP Strip Sync, and 60fps loop.
  */
 
-import { RunnAudioEngine } from './audio-engine.js?v=20261230-5';
-import { Match3Engine, TILE_META, renderMiniBoard } from './game-core.js?v=20261230-5';
-import { RunnNetClient } from './net-client.js?v=20261230-5';
-import { AchievementManager } from './achievements.js?v=20261230-5';
+import { RunnAudioEngine } from './audio-engine.js?v=20261230-6';
+import { Match3Engine, TILE_META, renderMiniBoard } from './game-core.js?v=20261230-6';
+import { RunnNetClient } from './net-client.js?v=20261230-6';
+import { AchievementManager } from './achievements.js?v=20261230-6';
 
 const $ = (id) => document.getElementById(id);
 
@@ -51,6 +51,14 @@ let displayedScore = 0;
 let lastMilestoneScore = 0;
 const achToastQueue = [];
 let achToastBusy = false;
+
+const CROWN_TARGET_SCORE = 12000;
+const PARRY_WINDOW_MS = 2200;
+let myTug = 50; // 0..100 from MY perspective
+let pvpOverdrive = false;
+let pvpSuddenDeath = false;
+let pendingIncoming = null; // { power, label, from, expiresAt, totalMs }
+let aiOverdriveTimer = null;
 
 function showToast(msg) {
   const el = $('toast');
@@ -142,6 +150,80 @@ function pumpAchievementToast() {
 function handleUnlockedAchievements(newlyUnlocked) {
   if (!newlyUnlocked || newlyUnlocked.length === 0) return;
   updateAchievementBadgeCount();
+
+function updateTugUI() {
+  const clamped = Math.max(0, Math.min(100, Math.round(myTug)));
+  const oppPct = 100 - clamped;
+  const wrap = $('pvp-tug-wrap');
+  if (!wrap) return;
+  $('tug-my-pct').textContent = `${clamped}%`;
+  $('tug-opp-pct').textContent = `${oppPct}%`;
+  $('tug-my-fill').style.width = `${clamped}%`;
+  $('tug-crown-pin').style.left = `${clamped}%`;
+
+  wrap.classList.toggle('overdrive', pvpOverdrive && !pvpSuddenDeath);
+  wrap.classList.toggle('sudden-death', pvpSuddenDeath);
+
+  const badge = $('tug-phase-badge');
+  if (pvpSuddenDeath) {
+    badge.textContent = '驟死延長賽！3 連擊或 65% 直接絕殺';
+  } else if (pvpOverdrive) {
+    badge.textContent = '最終 20 秒！推力 x1.6 逆轉時刻';
+  } else {
+    badge.textContent = '推滿 100% KO 或先達 12,000 分';
+  }
+}
+
+function clearPendingIncoming() {
+  pendingIncoming = null;
+  $('parry-alert-bar')?.classList.add('hidden');
+}
+
+function queueIncomingAttack(power, label, from, isCounter = false) {
+  const now = performance.now();
+  if (pendingIncoming) {
+    pendingIncoming.power = Math.min(5, pendingIncoming.power + power);
+    pendingIncoming.expiresAt = Math.min(pendingIncoming.expiresAt + 600, now + PARRY_WINDOW_MS);
+  } else {
+    pendingIncoming = {
+      power,
+      label,
+      from,
+      expiresAt: now + PARRY_WINDOW_MS,
+      totalMs: PARRY_WINDOW_MS
+    };
+  }
+  const bar = $('parry-alert-bar');
+  const txt = $('parry-alert-text');
+  if (bar && txt) {
+    txt.textContent = isCounter
+      ? `${from} 反彈攻擊 x${pendingIncoming.power}！快連消抵銷`
+      : `${from} 蜂蜜來襲 x${pendingIncoming.power}！連消或 4 消立即反彈`;
+    bar.classList.remove('hidden');
+  }
+  audio.playPick(0);
+}
+
+function applyLocalAiTugDelta(deltaFromMe, combo = 1, isCounter = false) {
+  if (currentMode !== 'ai_pvp' || !engine.running) return;
+  const mult = pvpSuddenDeath ? 1.8 : (pvpOverdrive ? 1.6 : 1.0);
+  myTug = Math.max(0, Math.min(100, myTug + deltaFromMe * mult));
+  updateTugUI();
+
+  if (myTug >= 100) {
+    finishLocalMatch(true, '勢力 100% 完全壓制！成功 KO 軟糖 AI！');
+    return;
+  }
+  if (myTug <= 0) {
+    finishLocalMatch(false, '勢力防線被軟糖 AI 壓垮了！');
+    return;
+  }
+  if (pvpSuddenDeath && deltaFromMe > 0 && (combo >= 3 || myTug >= 65)) {
+    finishLocalMatch(true, '驟死延長賽一擊絕殺！');
+  } else if (pvpSuddenDeath && deltaFromMe < 0 && myTug <= 35) {
+    finishLocalMatch(false, '驟死延長賽被軟糖 AI 搶先絕殺！');
+  }
+}
   for (const ach of newlyUnlocked) {
     achToastQueue.push(ach);
     if (engine.running && ach.bonus > 0) {
@@ -255,30 +337,46 @@ const engine = new Match3Engine($('game-canvas'), assets, audio, {
     $('hud-fever-fill').style.width = `${Math.min(100, fever)}%`;
     $('board-frame').classList.toggle('fever-glow', !!active);
   },
-  onAttackSend: ({ power, label }) => {
+  onMomentumPush: ({ amount, combo }) => {
+    if (currentMode === 'pvp') {
+      net.sendMomentum(amount, combo, false);
+    } else if (currentMode === 'ai_pvp') {
+      applyLocalAiTugDelta(amount, combo, false);
+    }
+  },
+  onAttackSend: ({ power, label, combo }) => {
+    // Check 2.2s Parry / Counter-Deflect window!
+    if (pendingIncoming) {
+      const reflected = Math.min(5, Math.max(power, pendingIncoming.power) + 1);
+      clearPendingIncoming();
+      pulseOpponentHit();
+      audio.playMilestone();
+      engine.triggerCelebrationBurst(20);
+      showRewardRibbon(`完美反彈 COUNTER！蜂蜜 x${reflected} 彈回對手！`);
+      if (currentMode === 'pvp') {
+        net.sendMomentum(5.5 + reflected * 1.2, combo || 2, true);
+        net.sendAttack(reflected, '完美反彈', true);
+      } else if (currentMode === 'ai_pvp') {
+        applyLocalAiTugDelta(6.5 + reflected * 1.2, combo || 2, true);
+      }
+      return;
+    }
+
     pulseOpponentHit();
     if (currentMode === 'pvp') {
-      net.sendAttack(power, label);
+      net.sendAttack(power, label, false);
       showToast(`發射蜂蜜干擾 x${power} (${label})`);
     } else if (currentMode === 'ai_pvp' && aiState) {
-      const dmg = Math.min(18, power * 3 + 2);
-      aiState.hp = Math.max(0, aiState.hp - dmg);
-      updateOpponentHud(aiState.score, aiState.hp, aiState.board);
-      showToast(`命中軟糖 AI！防線 -${dmg}`);
-      if (aiState.hp <= 0) {
-        finishLocalMatch(true, '成功擊破軟糖 AI 防線！');
-      }
+      showToast(`衝擊軟糖 AI！勢力大幅推進 (${label})`);
     }
   },
   onBoardSync: (snapshot) => {
     if (currentMode === 'pvp') {
       net.sendState(snapshot);
-    }
-    if (currentMode === 'pvp' || currentMode === 'ai_pvp') {
-      $('hud-my-hp-text').textContent = String(snapshot.hp);
-      $('hud-my-hp-fill').style.width = `${snapshot.hp}%`;
-      if (currentMode === 'ai_pvp' && snapshot.hp <= 0) {
-        finishLocalMatch(false, '你的防線體力歸零了！');
+    } else if (currentMode === 'ai_pvp' && engine.running) {
+      // Victory Path 2 for AI PvP: 12,000 Crown Target Score while holding >= 50% tug
+      if (snapshot.score >= CROWN_TARGET_SCORE && myTug >= 50) {
+        finishLocalMatch(true, '率先達成 12,000 分皇冠目標！提前奪冠！');
       }
     }
   }
@@ -343,17 +441,39 @@ const net = new RunnNetClient({
     engine.locked = false;
     startClock(durationMs / 1000, () => {});
   },
-  onOpponentSync: ({ score, hp, board }) => {
+  onOpponentSync: ({ score, board }) => {
     oppScore = score;
-    oppHp = hp;
-    updateOpponentHud(score, hp, board);
+    updateOpponentHud(score, board);
   },
-  onIncomingAttack: ({ power, label, from }) => {
-    engine.receiveAttack(power, label);
-    showToast(`${from} 發動 ${label}！蜂蜜鎖來襲`);
+  onIncomingAttack: ({ power, label, from, isCounter }) => {
+    queueIncomingAttack(power, label, from || oppName, !!isCounter);
+  },
+  onTugUpdate: ({ tug, overdrive, suddenDeath, lastPushSlot, isCounter }) => {
+    myTug = mySlot === 0 ? tug : (100 - tug);
+    pvpOverdrive = !!overdrive;
+    pvpSuddenDeath = !!suddenDeath;
+    updateTugUI();
+    if (isCounter && lastPushSlot !== mySlot) {
+      showToast('對手成功反彈了你的攻勢！');
+    }
+  },
+  onOverdriveStart: () => {
+    pvpOverdrive = true;
+    updateTugUI();
+    audio.playFeverStart();
+    showRewardRibbon('FINAL OVERDRIVE！最後 20 秒推力 1.6 倍！');
+  },
+  onSuddenDeathStart: ({ durationMs }) => {
+    pvpSuddenDeath = true;
+    pvpOverdrive = true;
+    updateTugUI();
+    audio.playFeverStart();
+    showRewardRibbon('驟死延長賽！率先 3 連擊或推進 65% 直接絕殺！');
+    startClock((durationMs || 15000) / 1000, () => {});
   },
   onMatchEnd: ({ winnerSlot, reason, summary }) => {
     stopTimers();
+    clearPendingIncoming();
     engine.stop();
     const mySum = summary.find((s) => s.slot === mySlot) || { score: engine.score, maxCombo: engine.maxCombo };
     const oppSum = summary.find((s) => s.slot !== mySlot) || { score: oppScore };
@@ -363,12 +483,25 @@ const net = new RunnNetClient({
     let won = false;
     if (winnerSlot === mySlot) {
       won = true;
-      title = '對戰勝利！';
-      sub = reason === 'ko' ? '成功擊破對手防線！' : reason === 'opponent_left' ? '對手已離開房間，你獲得勝利' : '時間到，你的分數領先對手';
+      title = reason === 'ko_domination' ? '完全壓制 KO！'
+        : reason === 'crown_target' ? '皇冠達標奪勝！'
+        : reason === 'sudden_death_ko' ? '驟死賽絕殺勝利！'
+        : '對戰勝利！';
+      sub = reason === 'ko_domination' ? '勢力推滿 100%，徹底壓垮對手防線！'
+        : reason === 'crown_target' ? '率先突破 12,000 分並保持優勢，提前奪冠！'
+        : reason === 'sudden_death_ko' ? '在 15 秒驟死賽打出致勝連擊！'
+        : reason === 'opponent_left' ? '對手已離開房間，你獲得勝利'
+        : '時間到，你的對戰勢力領先對手！';
       audio.playVictory();
+      handleUnlockedAchievements(achievements.recordEvent({ type: 'pvp_win' }));
     } else if (winnerSlot !== -1) {
-      title = '惜敗！';
-      sub = reason === 'ko' ? '防線被蜂蜜攻勢擊破了' : '時間到，對手分數略勝一籌';
+      title = reason === 'ko_domination' ? '防線失守！'
+        : reason === 'sudden_death_ko' ? '驟死賽惜敗！'
+        : '惜敗！';
+      sub = reason === 'ko_domination' ? '對手勢力推滿 100% 壓垮了你的防線'
+        : reason === 'crown_target' ? '對手率先突破 12,000 分皇冠目標'
+        : reason === 'sudden_death_ko' ? '對手在驟死延長賽搶先一擊絕殺'
+        : '時間到，對手勢力略勝一籌';
       audio.playDefeat();
     } else {
       audio.playVictory();
@@ -402,6 +535,8 @@ function stopTimers() {
   gameTimerInterval = null;
   clearInterval(aiInterval);
   aiInterval = null;
+  clearTimeout(aiOverdriveTimer);
+  aiOverdriveTimer = null;
 }
 
 function setOpponentName(name) {
@@ -419,8 +554,13 @@ function prepareGameUI(mode) {
   const isPvp = mode === 'pvp' || mode === 'ai_pvp';
   $('opponent-panel').classList.toggle('hidden', !isPvp);
   $('mobile-opp-strip').classList.toggle('hidden', !isPvp);
-  $('hud-my-hp-wrap').classList.toggle('hidden', !isPvp);
+  $('pvp-tug-wrap').classList.toggle('hidden', !isPvp);
   $('btn-restart-solo').classList.toggle('hidden', isPvp);
+  clearPendingIncoming();
+  myTug = 50;
+  pvpOverdrive = false;
+  pvpSuddenDeath = false;
+  updateTugUI();
 
   $('hud-timer-label').textContent = mode === 'solo_endless' ? '時間' : '剩餘';
   targetScore = 0;
@@ -433,8 +573,7 @@ function prepareGameUI(mode) {
   $('reward-ribbon')?.classList.add('hidden');
   $('hud-fever-text').textContent = 'FEVER 0%';
   $('hud-fever-fill').style.width = '0%';
-  $('hud-my-hp-text').textContent = '100';
-  $('hud-my-hp-fill').style.width = '100%';
+
   $('board-frame').classList.remove('fever-glow');
 
   // Show gentle first-move tip only if player hasn't made a match yet
@@ -450,20 +589,16 @@ function prepareGameUI(mode) {
     oppScore = 0;
     oppHp = 100;
     setOpponentName(mode === 'ai_pvp' ? '焦糖布丁 AI' : oppName);
-    updateOpponentHud(0, 100, Array.from({ length: 64 }, () => Math.floor(Math.random() * 6)));
+    updateOpponentHud(0, Array.from({ length: 64 }, () => Math.floor(Math.random() * 6)));
   }
 
   requestAnimationFrame(() => engine.resize());
 }
 
-function updateOpponentHud(score, hp, board) {
+function updateOpponentHud(score, board) {
   const sTxt = Number(score || 0).toLocaleString();
-  const clampedHp = Math.max(0, Math.min(100, Math.round(hp)));
   $('opp-score').textContent = sTxt;
   $('mob-opp-score').textContent = sTxt;
-  $('opp-hp-text').textContent = String(clampedHp);
-  $('opp-hp-fill').style.width = `${clampedHp}%`;
-  $('mob-opp-hp-fill').style.width = `${clampedHp}%`;
   if (board && board.length) {
     renderMiniBoard($('opp-canvas'), board);
     renderMiniBoard($('mob-opp-canvas'), board);
@@ -549,36 +684,66 @@ function startAiDuel() {
 
   aiState = {
     score: 0,
-    hp: 100,
     board: Array.from({ length: 64 }, () => Math.floor(Math.random() * 6))
   };
-  updateOpponentHud(0, 100, aiState.board);
+  updateOpponentHud(0, aiState.board);
 
   runCountdownUI(3, () => {
     engine.locked = false;
+    aiOverdriveTimer = setTimeout(() => {
+      if (!engine.running) return;
+      pvpOverdrive = true;
+      updateTugUI();
+      audio.playFeverStart();
+      showRewardRibbon('FINAL OVERDRIVE！最後 20 秒推力 1.6 倍！');
+    }, 70000);
+
     startClock(90, () => {
-      const won = engine.score >= aiState.score;
-      finishLocalMatch(won, won ? '時間到，你的分數領先軟糖 AI' : '時間到，軟糖 AI 險勝一籌');
+      if (!engine.running) return;
+      if (Math.abs(myTug - 50) <= 2) {
+        pvpSuddenDeath = true;
+        pvpOverdrive = true;
+        updateTugUI();
+        audio.playFeverStart();
+        showRewardRibbon('驟死延長賽！率先 3 連擊或推進 65% 直接絕殺！');
+        startClock(15, () => {
+          const won = myTug > 50 || (myTug === 50 && engine.score >= aiState.score);
+          finishLocalMatch(won, won ? '延長賽時間到，你的對戰勢力領先！' : '延長賽時間到，軟糖 AI 險勝一籌');
+        });
+        return;
+      }
+      const won = myTug > 50 || (myTug === 50 && engine.score >= aiState.score);
+      finishLocalMatch(won, won ? '時間到，你的對戰勢力領先軟糖 AI！' : '時間到，軟糖 AI 勢力略勝一籌');
     });
 
     aiInterval = setInterval(() => {
       if (!engine.running || !aiState) return;
-      const gain = 95 + Math.floor(Math.random() * 165);
+      const gain = 110 + Math.floor(Math.random() * 190);
       aiState.score += gain;
       for (let i = 0; i < 6; i++) {
         aiState.board[Math.floor(Math.random() * 64)] = Math.floor(Math.random() * 6);
       }
-      updateOpponentHud(aiState.score, aiState.hp, aiState.board);
+      updateOpponentHud(aiState.score, aiState.board);
 
-      if (Math.random() < 0.15) {
-        engine.receiveAttack(1, 'AI 連擊');
+      // AI pushes tug gently each turn
+      applyLocalAiTugDelta(-(2.2 + Math.random() * 2.2), 1, false);
+      if (!engine.running) return;
+
+      if (aiState.score >= CROWN_TARGET_SCORE && myTug < 50) {
+        finishLocalMatch(false, '軟糖 AI 率先突破 12,000 分皇冠目標！');
+        return;
       }
-    }, 3000);
+
+      if (Math.random() < 0.22) {
+        queueIncomingAttack(1, 'AI 連擊', '焦糖布丁 AI', false);
+      }
+    }, 2800);
   });
 }
 
 function finishLocalMatch(won, subtitle) {
   stopTimers();
+  clearPendingIncoming();
   engine.stop();
   if (won) {
     audio.playVictory();
@@ -787,6 +952,18 @@ function loop(now) {
       const step = Math.max(12, Math.ceil(Math.abs(diff) * Math.min(1, dt * 16)));
       displayedScore = Math.abs(diff) <= step ? targetScore : displayedScore + Math.sign(diff) * step;
       $('hud-score').textContent = displayedScore.toLocaleString();
+    }
+    if (pendingIncoming && engine.running) {
+      const left = pendingIncoming.expiresAt - now;
+      if (left <= 0) {
+        const atk = pendingIncoming;
+        clearPendingIncoming();
+        engine.receiveAttack(atk.power, atk.label);
+        showToast(`${atk.from} 的蜂蜜鎖落下！消除鄰近方塊即可解開`);
+      } else {
+        const pct = Math.max(0, Math.min(100, (left / pendingIncoming.totalMs) * 100));
+        $('parry-fill').style.width = `${pct}%`;
+      }
     }
   }
   requestAnimationFrame(loop);

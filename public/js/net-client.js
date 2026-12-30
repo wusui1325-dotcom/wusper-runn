@@ -119,6 +119,12 @@ export class RunnNetClient {
           this.cb.onOpponentSync?.(msg);
         } else if (msg.type === 'incoming_attack') {
           this.cb.onIncomingAttack?.(msg);
+        } else if (msg.type === 'tug_update') {
+          this.cb.onTugUpdate?.(msg);
+        } else if (msg.type === 'overdrive_start') {
+          this.cb.onOverdriveStart?.(msg);
+        } else if (msg.type === 'sudden_death_start') {
+          this.cb.onSuddenDeathStart?.(msg);
         } else if (msg.type === 'match_end') {
           this.cb.onMatchEnd?.(msg);
         } else if (msg.type === 'opponent_rematch') {
@@ -144,8 +150,12 @@ export class RunnNetClient {
     this._sendRoom({ type: 'state_sync', ...state });
   }
 
-  sendAttack(power, label) {
-    this._sendRoom({ type: 'send_attack', power, label });
+  sendAttack(power, label, isCounter = false) {
+    this._sendRoom({ type: 'send_attack', power, label, isCounter });
+  }
+
+  sendMomentum(amount, combo = 1, isCounter = false) {
+    this._sendRoom({ type: 'push_momentum', amount, combo, isCounter });
   }
 
   requestRematch() {

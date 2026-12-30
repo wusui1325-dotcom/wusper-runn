@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600;700&family=Noto+Sans+TC:wght@500;700;900&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/styles.css?v=20261230-5" />
+  <link rel="stylesheet" href="/styles.css?v=20261230-6" />
 </head>
 <body>
   <div class="meadow-bg" aria-hidden="true"></div>
@@ -198,15 +198,31 @@
             </div>
           </div>
 
-          <!-- Slim Fever & My HP Strip -->
+          <!-- Slim Fever Strip -->
           <div class="bars-strip">
             <div class="slim-bar-item">
               <span class="bar-tag" id="hud-fever-text">FEVER 0%</span>
               <div class="meter-track"><div id="hud-fever-fill" class="meter-fill fever-fill"></div></div>
             </div>
-            <div id="hud-my-hp-wrap" class="slim-bar-item hidden">
-              <span class="bar-tag">防線 <strong id="hud-my-hp-text">100</strong></span>
-              <div class="meter-track"><div id="hud-my-hp-fill" class="meter-fill hp-fill"></div></div>
+          </div>
+
+          <!-- Unified PvP Momentum Tug-of-War Bar (shown in PvP / AI PvP only) -->
+          <div id="pvp-tug-wrap" class="pvp-tug-wrap hidden">
+            <div class="tug-labels">
+              <span class="tug-side-me">我方 <strong id="tug-my-pct">50%</strong></span>
+              <span id="tug-phase-badge" class="tug-phase-badge">推滿 100% KO 或先達 12,000 分</span>
+              <span class="tug-side-opp"><strong id="tug-opp-pct">50%</strong> 對手</span>
+            </div>
+            <div class="tug-track">
+              <div id="tug-my-fill" class="tug-my-fill" style="width: 50%"></div>
+              <div id="tug-crown-pin" class="tug-crown-pin" style="left: 50%">
+                <img src="/assets/ui-crown.png" alt="" />
+              </div>
+            </div>
+            <!-- 2.2s Incoming Honey Jam Parry Window -->
+            <div id="parry-alert-bar" class="parry-alert-bar hidden">
+              <span id="parry-alert-text">蜂蜜來襲！連消或 4 消立即反彈</span>
+              <div class="parry-track"><div id="parry-fill" class="parry-fill"></div></div>
             </div>
           </div>
 
@@ -218,9 +234,7 @@
                 <strong id="mob-opp-name" class="mob-opp-name">等待中</strong>
                 <strong id="mob-opp-score" class="mob-opp-score">0</strong>
               </div>
-              <div class="meter-track mob-hp-track">
-                <div id="mob-opp-hp-fill" class="meter-fill opp-hp-fill"></div>
-              </div>
+              <div class="mob-target-note">皇冠目標 12,000 分</div>
             </div>
             <div class="mob-mini-wrap">
               <canvas id="mob-opp-canvas" width="96" height="96" aria-label="對手即時縮圖"></canvas>
@@ -265,14 +279,9 @@
               <strong id="opp-score">0</strong>
             </div>
 
-            <div class="meter-wrap">
-              <div class="meter-head">
-                <span>對手防線</span>
-                <strong id="opp-hp-text">100</strong>
-              </div>
-              <div class="meter-track">
-                <div id="opp-hp-fill" class="meter-fill opp-hp-fill"></div>
-              </div>
+            <div class="opp-goal-box">
+              <span>皇冠提前勝目標</span>
+              <strong>12,000 分</strong>
             </div>
 
             <div class="mini-board-wrap">
@@ -304,10 +313,17 @@
             </div>
           </div>
           <div class="guide-row">
+            <img src="/assets/ui-pvp-crest.png" alt="" />
+            <div>
+              <strong>雙人對戰：勢力拔河與三途致勝</strong>
+              <span>將勢力推滿 100% 直接 KO、佔優時先達 12,000 分提前奪冠，或 90 秒結算勝出；最後 20 秒推力 1.6 倍，平局進入 15 秒驟死賽！</span>
+            </div>
+          </div>
+          <div class="guide-row">
             <img src="/assets/fx-honey-jam.png" alt="" />
             <div>
-              <strong>雙人連擊：蜂蜜干擾鎖</strong>
-              <span>送出蜂蜜鎖困住對手方塊，消除鄰近即可解開</span>
+              <strong>蜂蜜來襲與 2.2 秒連擊反彈</strong>
+              <span>對手攻擊前有 2.2 秒預警，期間打出 4 連消或 2 連擊可直接抵銷並反彈給對手</span>
             </div>
           </div>
         </div>
@@ -391,6 +407,6 @@
     <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
   </div>
 
-  <script type="module" src="/js/main.js?v=20261230-5"></script>
+  <script type="module" src="/js/main.js?v=20261230-6"></script>
 </body>
 </html>
