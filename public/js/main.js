@@ -4,10 +4,10 @@
  * First-move gentle guide, ResizeObserver, Mobile PvP Strip Sync, and 60fps loop.
  */
 
-import { RunnAudioEngine } from './audio-engine.js?v=20261230-6';
-import { Match3Engine, TILE_META, renderMiniBoard } from './game-core.js?v=20261230-6';
-import { RunnNetClient } from './net-client.js?v=20261230-6';
-import { AchievementManager } from './achievements.js?v=20261230-6';
+import { RunnAudioEngine } from './audio-engine.js?v=20261230-7';
+import { Match3Engine, TILE_META, renderMiniBoard } from './game-core.js?v=20261230-7';
+import { RunnNetClient } from './net-client.js?v=20261230-7';
+import { AchievementManager } from './achievements.js?v=20261230-7';
 
 const $ = (id) => document.getElementById(id);
 
@@ -150,6 +150,16 @@ function pumpAchievementToast() {
 function handleUnlockedAchievements(newlyUnlocked) {
   if (!newlyUnlocked || newlyUnlocked.length === 0) return;
   updateAchievementBadgeCount();
+  for (const ach of newlyUnlocked) {
+    achToastQueue.push(ach);
+    if (engine.running && ach.bonus > 0) {
+      engine.awardBonusPoints(ach.bonus, `成就：${ach.title}`);
+    }
+  }
+  pumpAchievementToast();
+}
+
+updateAchievementBadgeCount();
 
 function updateTugUI() {
   const clamped = Math.max(0, Math.min(100, Math.round(myTug)));
@@ -224,16 +234,6 @@ function applyLocalAiTugDelta(deltaFromMe, combo = 1, isCounter = false) {
     finishLocalMatch(false, '驟死延長賽被軟糖 AI 搶先絕殺！');
   }
 }
-  for (const ach of newlyUnlocked) {
-    achToastQueue.push(ach);
-    if (engine.running && ach.bonus > 0) {
-      engine.awardBonusPoints(ach.bonus, `成就：${ach.title}`);
-    }
-  }
-  pumpAchievementToast();
-}
-
-updateAchievementBadgeCount();
 
 function formatTime(sec) {
   const s = Math.max(0, Math.ceil(sec));
