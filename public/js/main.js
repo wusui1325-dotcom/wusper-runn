@@ -4,9 +4,9 @@
  * First-move gentle guide, ResizeObserver, Mobile PvP Strip Sync, and 60fps loop.
  */
 
-import { RunnAudioEngine } from './audio-engine.js?v=20261229-3';
-import { Match3Engine, TILE_META, renderMiniBoard } from './game-core.js?v=20261229-3';
-import { RunnNetClient } from './net-client.js?v=20261229-3';
+import { RunnAudioEngine } from './audio-engine.js?v=20261230-4';
+import { Match3Engine, TILE_META, renderMiniBoard } from './game-core.js?v=20261230-4';
+import { RunnNetClient } from './net-client.js?v=20261230-4';
 
 const $ = (id) => document.getElementById(id);
 
@@ -421,18 +421,17 @@ function startAiDuel() {
 
     aiInterval = setInterval(() => {
       if (!engine.running || !aiState) return;
-      const gain = 140 + Math.floor(Math.random() * 240);
+      const gain = 95 + Math.floor(Math.random() * 165);
       aiState.score += gain;
       for (let i = 0; i < 6; i++) {
         aiState.board[Math.floor(Math.random() * 64)] = Math.floor(Math.random() * 6);
       }
       updateOpponentHud(aiState.score, aiState.hp, aiState.board);
 
-      if (Math.random() < 0.24) {
-        const power = Math.random() < 0.3 ? 2 : 1;
-        engine.receiveAttack(power, 'AI 連擊');
+      if (Math.random() < 0.15) {
+        engine.receiveAttack(1, 'AI 連擊');
       }
-    }, 2400);
+    }, 3000);
   });
 }
 

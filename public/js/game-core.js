@@ -40,6 +40,8 @@ export class Match3Engine {
 
     this.grid = [];
     this.rng = Math.random;
+    this.activeTypes = [0, 1, 2, 3, 4];
+    this.feverDurationMs = 10500;
 
     this.running = false;
     this.locked = false;
@@ -110,6 +112,11 @@ export class Match3Engine {
   start(mode, seed = null) {
     this.mode = mode;
     this.rng = seed != null ? createRng(seed) : Math.random;
+    // Select 5 out of 6 jelly flavors per round (seeded for fair PvP) to boost match & cascade density
+    const pool = [0, 1, 2, 3, 4, 5];
+    const dropIdx = Math.floor(this.rng() * pool.length);
+    pool.splice(dropIdx, 1);
+    this.activeTypes = pool;
     this.score = 0;
     this.combo = 0;
     this.maxCombo = 0;
@@ -166,6 +173,38 @@ export class Match3Engine {
     };
   }
 
+  _randomActiveType() {
+    const pool = this.activeTypes && this.activeTypes.length ? this.activeTypes : [0, 1, 2, 3, 4];
+    return pool[Math.floor(this.rng() * pool.length)];
+  }
+
+  _pickRefillType(r, c) {
+    // Cascade-friendly neighbor affinity that boosts multi-matches while preventing runaway infinite loops
+    let affinity = this.feverActive ? 0.50 : 0.38;
+    if (this.combo >= 8) affinity = 0;
+    else if (this.combo === 7) affinity = 0.10;
+    else if (this.combo === 6) affinity = 0.22;
+
+    if (affinity > 0 && this.rng() < affinity) {
+      const candidates = [];
+      const below = r + 1 < GRID_SIZE ? this.grid[r + 1][c] : null;
+      const left = c > 0 ? this.grid[r][c - 1] : null;
+      const right = c + 1 < GRID_SIZE ? this.grid[r][c + 1] : null;
+      const below2 = r + 2 < GRID_SIZE ? this.grid[r + 2][c] : null;
+      if (below && below.special !== 'rainbow') {
+        candidates.push(below.type);
+        // Extra weight when two of the same color sit right below, encouraging vertical cascades
+        if (below2 && below2.type === below.type) candidates.push(below.type);
+      }
+      if (left && left.special !== 'rainbow') candidates.push(left.type);
+      if (right && right.special !== 'rainbow') candidates.push(right.type);
+      if (candidates.length > 0) {
+        return candidates[Math.floor(this.rng() * candidates.length)];
+      }
+    }
+    return this._randomActiveType();
+  }
+
   _initBoard() {
     this.grid = Array.from({ length: GRID_SIZE }, () => Array(GRID_SIZE).fill(null));
     for (let r = 0; r < GRID_SIZE; r++) {
@@ -173,7 +212,15 @@ export class Match3Engine {
         let type;
         let guard = 0;
         do {
-          type = Math.floor(this.rng() * TILE_TYPES);
+          // 34% clustering affinity to seed rich opening multi-match setups without pre-matching
+          if (guard === 0 && this.rng() < 0.34) {
+            const near = [];
+            if (c > 0 && this.grid[r][c - 1]) near.push(this.grid[r][c - 1].type);
+            if (r > 0 && this.grid[r - 1][c]) near.push(this.grid[r - 1][c].type);
+            type = near.length ? near[Math.floor(this.rng() * near.length)] : this._randomActiveType();
+          } else {
+            type = this._randomActiveType();
+          }
           guard++;
         } while (
           guard < 25 &&
@@ -559,6 +606,14 @@ export class Match3Engine {
       }
     }
 
+    // Chain-combo reward: spawn a bonus special tile on 3x / 5x cascades for extra fireworks
+    if (specialsToSpawn.length === 0 && (this.combo === 3 || this.combo === 5) && groups.length > 0) {
+      const topG = groups[0];
+      const anchor = topG.cells[Math.floor(topG.cells.length / 2)];
+      const bonusSpecial = this.combo >= 5 ? 'bomb' : (topG.primaryDir === 'h' ? 'lineV' : 'lineH');
+      specialsToSpawn.push({ r: anchor.r, c: anchor.c, type: topG.type, special: bonusSpecial });
+    }
+
     avgR /= Math.max(1, totalMatched);
     avgC /= Math.max(1, totalMatched);
 
@@ -598,7 +653,7 @@ export class Match3Engine {
         }
       } else if (tile.special === 'rainbow') {
         this.audio.playRainbow();
-        const randType = Math.floor(this.rng() * TILE_TYPES);
+        const randType = this._randomActiveType();
         for (let rr = 0; rr < GRID_SIZE; rr++) {
           for (let cc = 0; cc < GRID_SIZE; cc++) {
             if (this.grid[rr][cc]?.type === randType) addNext(rr, cc);
@@ -647,10 +702,10 @@ export class Match3Engine {
     this.score += earned;
 
     if (!this.feverActive) {
-      this.fever = Math.min(100, this.fever + count * 3.8 + (this.combo - 1) * 9);
+      this.fever = Math.min(100, this.fever + count * 5.2 + (this.combo - 1) * 12);
       if (this.fever >= 100) {
         this.feverActive = true;
-        this.feverEndAt = performance.now() + 8500;
+        this.feverEndAt = performance.now() + this.feverDurationMs;
         this._spawnFloater(GRID_SIZE / 2 - 0.5, GRID_SIZE / 2 - 0.5, 'FEVER 2X!', '#E07A16', 1.32);
       }
     }
@@ -720,7 +775,7 @@ export class Match3Engine {
       }
       let spawnIdx = 1;
       for (let r = writeR; r >= 0; r--) {
-        const type = Math.floor(this.rng() * TILE_TYPES);
+        const type = this._pickRefillType(r, c);
         const nt = this._makeTile(r, c, type, 'none', (writeR - r) + 1.4 + spawnIdx * 0.42);
         nt.y = -spawnIdx * 1.05;
         nt.falling = true;
@@ -770,6 +825,8 @@ export class Match3Engine {
   }
 
   _findAnyValidMove() {
+    let bestMove = null;
+    let bestScore = -1;
     for (let r = 0; r < GRID_SIZE; r++) {
       for (let c = 0; c < GRID_SIZE; c++) {
         const a = this.grid[r][c];
@@ -779,19 +836,49 @@ export class Match3Engine {
           if (nr >= GRID_SIZE || nc >= GRID_SIZE) continue;
           const b = this.grid[nr][nc];
           if (!b || b.jammed) continue;
-          if (a.special === 'rainbow' || b.special === 'rainbow' || (a.special !== 'none' && b.special !== 'none')) {
+          if (a.special === 'rainbow' || b.special === 'rainbow') {
             return [{ r, c }, { r: nr, c: nc }];
+          }
+          if (a.special !== 'none' && b.special !== 'none') {
+            if (90 > bestScore) {
+              bestScore = 90;
+              bestMove = [{ r, c }, { r: nr, c: nc }];
+            }
+            continue;
           }
           this.grid[r][c] = b;
           this.grid[nr][nc] = a;
-          const ok = this._hasQuickMatchAt(r, c) || this._hasQuickMatchAt(nr, nc);
+          const s1 = this._quickMatchScoreAt(r, c);
+          const s2 = this._quickMatchScoreAt(nr, nc);
           this.grid[r][c] = a;
           this.grid[nr][nc] = b;
-          if (ok) return [{ r, c }, { r: nr, c: nc }];
+          const total = s1 + s2 + (s1 > 0 && s2 > 0 ? 12 : 0);
+          if (total > 0 && total > bestScore) {
+            bestScore = total;
+            bestMove = [{ r, c }, { r: nr, c: nc }];
+          }
         }
       }
     }
-    return null;
+    return bestMove;
+  }
+
+  _quickMatchScoreAt(r, c) {
+    const t = this.grid[r][c];
+    if (!t || t.special === 'rainbow') return 0;
+    let h = 1;
+    for (let cc = c - 1; cc >= 0 && this.grid[r][cc]?.type === t.type && this.grid[r][cc]?.special !== 'rainbow'; cc--) h++;
+    for (let cc = c + 1; cc < GRID_SIZE && this.grid[r][cc]?.type === t.type && this.grid[r][cc]?.special !== 'rainbow'; cc++) h++;
+
+    let v = 1;
+    for (let rr = r - 1; rr >= 0 && this.grid[rr][c]?.type === t.type && this.grid[rr][c]?.special !== 'rainbow'; rr--) v++;
+    for (let rr = r + 1; rr < GRID_SIZE && this.grid[rr][c]?.type === t.type && this.grid[rr][c]?.special !== 'rainbow'; rr++) v++;
+
+    let sc = 0;
+    if (h >= 3) sc += h === 3 ? 3 : (h === 4 ? 14 : 30);
+    if (v >= 3) sc += v === 3 ? 3 : (v === 4 ? 14 : 30);
+    if (h >= 3 && v >= 3) sc += 20;
+    return sc;
   }
 
   _hasQuickMatchAt(r, c) {
@@ -937,7 +1024,7 @@ export class Match3Engine {
         this.fever = 0;
         this.hooks.onScore?.({ score: this.score, combo: this.combo, maxCombo: this.maxCombo, fever: 0, feverActive: false });
       } else {
-        this.fever = Math.max(0, (left / 8500) * 100);
+        this.fever = Math.max(0, (left / this.feverDurationMs) * 100);
         this.hooks.onFeverChange?.(this.fever, true);
       }
     }
@@ -1088,7 +1175,7 @@ export class Match3Engine {
     }
 
     if (this.running && !this.locked && !this.swapAnim && !this.clearAnim && !this.fallActive) {
-      if (!this.hintPair && now - this.lastActionAt > 4500) {
+      if (!this.hintPair && now - this.lastActionAt > 3200) {
         this.hintPair = this._findAnyValidMove();
       }
     }

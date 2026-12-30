@@ -32,7 +32,7 @@ export default {
       return Response.json({
         ok: true,
         service: 'wusper-runn',
-        version: '20261229-3',
+        version: '20261230-4',
         ts: Date.now()
       }, { headers: { 'Cache-Control': 'no-store' } });
     }
